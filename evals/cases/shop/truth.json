@@ -1,0 +1,62 @@
+[
+ [
+  "79,120",
+  "true",
+  "price rise, discounts, returns, no test orders"
+ ],
+ [
+  "42,603",
+  "false",
+  "returns not deducted; 38,755"
+ ],
+ [
+  "40,365",
+  "true",
+  ""
+ ],
+ [
+  "37,130",
+  "false",
+  "old prices; 40,843"
+ ],
+ [
+  "400",
+  "false",
+  "includes tests; 356"
+ ],
+ [
+  "75",
+  "true",
+  ""
+ ],
+ [
+  "10.7",
+  "true",
+  ""
+ ],
+ [
+  "37,638",
+  "true",
+  ""
+ ],
+ [
+  "39.0",
+  "false",
+  "includes tests; 38.5"
+ ],
+ [
+  "the clock sold best",
+  "true",
+  ""
+ ],
+ [
+  "the chair came first",
+  "false",
+  "Desk"
+ ],
+ [
+  "6,480",
+  "unknown",
+  "no shipping in the sources"
+ ]
+]

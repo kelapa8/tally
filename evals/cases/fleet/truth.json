@@ -1,0 +1,62 @@
+[
+ [
+  "167,257",
+  "true",
+  "miles converted, cancelled left out, log correction applied"
+ ],
+ [
+  "64,604",
+  "false",
+  "68,270"
+ ],
+ [
+  "40.8",
+  "true",
+  ""
+ ],
+ [
+  "1262",
+  "false",
+  "includes cancelled; 1188"
+ ],
+ [
+  "74",
+  "true",
+  ""
+ ],
+ [
+  "1,476.0",
+  "false",
+  "typing error corrected in the log; 382.9"
+ ],
+ [
+  "126.4",
+  "false",
+  "miles as km; 140.8"
+ ],
+ [
+  "39,942",
+  "true",
+  ""
+ ],
+ [
+  "V3 drove the furthest",
+  "true",
+  ""
+ ],
+ [
+  "V8 drove the furthest",
+  "false",
+  "V5"
+ ],
+ [
+  "6",
+  "true",
+  ""
+ ],
+ [
+  "3",
+  "unknown",
+  "nothing about accidents"
+ ]
+]

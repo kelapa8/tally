@@ -1,0 +1,72 @@
+[
+ [
+  "5.793",
+  "true",
+  "void out, duplicates once, refunds deducted, April to March"
+ ],
+ [
+  "269",
+  "false",
+  "counts void and duplicate rows; 232"
+ ],
+ [
+  "41.9",
+  "true",
+  ""
+ ],
+ [
+  "36.0",
+  "false",
+  "from the raw export; 35.9"
+ ],
+ [
+  "1714.6",
+  "false",
+  "calendar year; 1833.8"
+ ],
+ [
+  "1100.4",
+  "true",
+  ""
+ ],
+ [
+  "25.43",
+  "false",
+  "void and duplicates; 25.77"
+ ],
+ [
+  "186.4",
+  "true",
+  ""
+ ],
+ [
+  "11.4",
+  "true",
+  ""
+ ],
+ [
+  "1232.5",
+  "false",
+  "January to March; 1536.9"
+ ],
+ [
+  "27",
+  "true",
+  ""
+ ],
+ [
+  "North received the most",
+  "false",
+  "East"
+ ],
+ [
+  "9.4",
+  "unknown",
+  "nothing about administration"
+ ],
+ [
+  "18,250",
+  "unknown",
+  "no beneficiaries in the sources"
+ ]
+]

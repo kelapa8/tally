@@ -1,0 +1,66 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Tally</title>
+<style>
+:root{--ink:#1b2230;--soft:#5b6473;--line:#d3d8e0;--desk:#e9ecf1;--sheet:#fff;--red:#c0262d;--redbg:#fbe9e9;--blue:#2457a6;--bluebg:#e6eefa;--ok:#2d6b4f;--okbg:#e8f2ec}
+@media(prefers-color-scheme:dark){:root{--ink:#e6e9ef;--soft:#a2abba;--line:#3a4252;--desk:#141821;--sheet:#1d2330;--red:#ff8d8d;--redbg:#43242a;--blue:#93b9f5;--bluebg:#22314d;--ok:#84cba8;--okbg:#1f3a30}}
+*{box-sizing:border-box}body{margin:0;background:var(--desk);color:var(--ink);font:15px/1.5 system-ui,sans-serif}
+header,main{max-width:1240px;margin:auto;padding:0 20px}header{display:flex;align-items:baseline;gap:14px;padding-top:18px;padding-bottom:12px;flex-wrap:wrap}
+h1{font:700 24px/1 Charter,"Iowan Old Style",Georgia,serif;margin:0}h2{font-size:15px;margin:0 0 8px}p{margin:6px 0}.soft{color:var(--soft)}[hidden]{display:none!important}
+textarea,select,input[type=text]{width:100%;font:inherit;color:inherit;background:var(--sheet);border:1px solid var(--line);border-radius:4px;padding:8px}textarea{min-height:190px}label{display:block;margin:12px 0 4px;font-weight:600}
+button{font:inherit;padding:7px 14px;border-radius:4px;border:1px solid var(--soft);background:transparent;color:inherit;cursor:pointer}button.main{background:var(--ink);color:var(--desk);border-color:var(--ink)}button:disabled{opacity:.5;cursor:default}
+:focus-visible{outline:2px solid var(--blue);outline-offset:2px}.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:10px}
+.sheet{background:var(--sheet);border:1px solid var(--line);border-radius:4px;padding:22px 26px}#form{max-width:720px}#form>label:first-child{margin-top:0}
+#desk{display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,1fr);gap:18px;align-items:start}#side{position:sticky;top:14px;max-height:calc(100vh - 28px);overflow:auto}
+#paper{font:17px/2 Charter,"Iowan Old Style",Georgia,serif}#paper .h{font-weight:700;font-size:20px;line-height:1.35;margin-bottom:10px}#paper p{margin:0;min-height:1em}
+.c{font:inherit;color:inherit;text-align:left;border:0;border-radius:2px;padding:1px 0;cursor:pointer;-webkit-box-decoration-break:clone;box-decoration-break:clone}.c[aria-current=true]{outline:2px solid var(--ink)}
+.running{color:var(--soft);animation:p 1.4s infinite alternate}@keyframes p{to{opacity:.5}}@media(prefers-reduced-motion:reduce){.running{animation:none}}
+.supported{border-bottom:2px solid var(--ok)}.contradicted{background:var(--redbg);border-bottom:2px solid var(--red)}.ask{background:var(--bluebg);border-bottom:2px dashed var(--blue)}
+.fixed s{color:var(--red)}.fixed ins{color:var(--red);text-decoration:none;font-style:italic}
+.tag{font-weight:700}.t-supported{color:var(--ok)}.t-contradicted{color:var(--red)}.t-ask{color:var(--blue)}
+#side blockquote{font:18px/1.45 Charter,"Iowan Old Style",Georgia,serif;margin:0 0 8px}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--desk);border-radius:4px;padding:9px 11px;font:13px/1.5 ui-monospace,Menlo,monospace;margin:5px 0}.no{border-left:3px solid var(--red)}
+section.b{border-top:1px solid var(--line);padding-top:12px;margin-top:14px}#under{margin:18px 0 60px;display:grid;grid-template-columns:minmax(0,1fr);gap:14px}summary{cursor:pointer;font-weight:600}
+#steps div{display:flex;gap:10px;font:13px/1.7 ui-monospace,Menlo,monospace}#steps .n{flex:none}#steps .o{color:var(--soft);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;flex:1}#steps .ms{color:var(--soft);flex:none}
+@media(max-width:820px){#desk{grid-template-columns:minmax(0,1fr)}#side{position:static;max-height:none}.sheet{padding:16px}}
+</style>
+<header><h1>Tally</h1><span class="soft" id="lead">Checks every number in a report against your files.</span><span style="flex:1"></span><button id="again" hidden>Check another report</button></header>
+<main><p id="msg" role="status" aria-live="polite"></p>
+<section id="form" class="sheet"><label for="case">Example</label><select id="case"><option value="">My own report</option></select>
+<label for="report">Report</label><textarea id="report" placeholder="Paste the report"></textarea>
+<div id="own"><label for="files">Files the report was written from (.csv, .xlsx, .pdf, .md, .txt)</label><input type="file" id="files" multiple accept=".csv,.xlsx,.pdf,.md,.txt"></div>
+<div class="row"><button class="main" id="go">Check the report</button><span class="soft" id="model"></span></div></section>
+<div id="desk" hidden><article id="paper" class="sheet" aria-label="Report"></article><aside id="side" class="sheet" aria-live="polite"></aside></div><div id="under"></div></main>
+<script>
+const $=i=>document.getElementById(i),el=(t,c,x)=>{const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e};let cases={},id,data,rows=[],pick=null,chosen=false;
+const api=async(p,b)=>{const r=await fetch(p,b?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)}:{});const d=await r.json();if(!r.ok)throw Error(d.error);return d};
+const tell=t=>$('msg').textContent=t,kind=c=>c.status=='running'?'running':c.status=='ask'?'ask':c.verdict,WORD={supported:'Matches the sources',contradicted:'Does not match the sources',ask:'A person needs to look',running:'Being checked'};
+const pack=async f=>{const b=new Uint8Array(await f.arrayBuffer());let s='';for(let i=0;i<b.length;i+=32768)s+=String.fromCharCode(...b.subarray(i,i+32768));return{name:f.name,base64:btoa(s)}};
+api('/api/cases').then(d=>{cases=d.cases;$('model').textContent='Model: '+d.model;for(const c in cases)$('case').append(new Option(c,c));const w=location.hash.slice(1);if(w){id=w;open_();poll()}}).catch(e=>tell(e.message));
+$('case').onchange=()=>{const c=$('case').value;$('report').value=c?cases[c]:'';$('report').readOnly=!!c;$('own').hidden=!!c};
+$('again').onclick=()=>{location.hash='';location.reload()};
+const open_=()=>{$('form').hidden=true;$('again').hidden=false};
+$('go').onclick=async()=>{$('go').disabled=true;try{const c=$('case').value;id=(await api('/api/run',c?{case:c}:{report:$('report').value,files:await Promise.all([...$('files').files].map(pack))})).id;location.hash=id;open_();poll()}catch(e){tell(e.message);$('go').disabled=false}};
+async function poll(){try{const d=data=await api('/api/run/'+id);if(d.state=='running'){const n=(d.live||[]).filter(c=>c.status!='running').length,t=(d.live||[]).length;tell(!t?'Reading the report and listing its claims':n<t?`${n} of ${t} claims checked`:'A second reader is reviewing the evidence');if(d.report){rows=d.live||[];paper(d.report);if(rows.length)side()}return setTimeout(poll,700)}
+if(d.state=='failed')return tell('The check failed. '+d.error);if(!d.result)return tell('This run did not finish.');rows=d.result.claims;const n=k=>rows.filter(c=>kind(c)==k).length;tell(`${n('contradicted')} wrong, ${n('ask')} for you to look at, ${n('supported')} right`);
+if(!chosen){pick=null}paper(d.result.report);side();under()}catch(e){tell(e.message)}}
+function paper(text){const o=$('paper'),q=data.result?.decisions||{};o.replaceChildren();text.split('\n').forEach(line=>{if(line.startsWith('#'))return o.append(el('p','h',line.replace(/^#+\s*/,'')));const p=el('p');
+const span=(c,i)=>{const at=line.toLowerCase().indexOf(c.quote.toLowerCase());if(at<0)return null;const whole=q[i]?.action=='approve'&&c.correction,shared=rows.some((d,j)=>j!=i&&line.toLowerCase().includes(d.quote.toLowerCase())&&(c.quote.includes(d.quote)||d.quote.includes(c.quote))),n=!whole&&shared&&c.stated?c.quote.indexOf(c.stated):-1;return n<0?{i,from:at,to:at+c.quote.length,whole}:{i,from:at+n,to:at+n+c.stated.length}};
+const spans=rows.map(span).filter(Boolean),owner=[...line].length==line.length?Array.from(line,(_,x)=>{let best=null;for(const r of spans)if(x>=r.from&&x<r.to&&(!best||r.whole||!best.whole&&r.to-r.from<best.to-best.from))best=r;return best}):[...line].map(()=>null);
+for(let x=0;x<line.length;){let y=x+1;while(y<line.length&&owner[y]===owner[x])y++;const r=owner[x],t=line.slice(x,y);p.append(r?mark(rows[r.i],r.i,t,q[r.i]?.action):t);x=y}o.append(p)})}
+function mark(c,i,text,done){const b=el('span','c '+kind(c));b.role='button';b.tabIndex=0;b.title=WORD[kind(c)];b.setAttribute('aria-current',i===pick);if(done=='approve'&&c.correction){b.className='c fixed';b.append(el('s','',text),' ',el('ins','',c.correction))}else b.textContent=text;b.onclick=()=>{pick=i;chosen=true;paper(data.result?.report||data.report);side()};b.onkeydown=e=>{if(e.key=='Enter'||e.key==' '){e.preventDefault();b.click()}};return b}
+function side(){const o=$('side');$('desk').hidden=false;o.replaceChildren();
+if(pick==null){const caught=rows.flatMap(c=>c.caught||[]).length;o.append(el('h2','','Select a marked sentence to see its evidence'));for(const k of['contradicted','ask','supported','running']){const n=rows.filter(c=>kind(c)==k).length;if(n){const p=el('p');p.append(el('span','tag t-'+k,WORD[k]),`: ${n}`);o.append(p)}}
+if(caught)o.append(el('p','soft',`${caught} of the model's answers ${caught==1?'was':'were'} rejected, because the repeated evidence did not fit.`));o.append(el('p','soft','The model proposes a verdict. A program without AI then runs its queries again, looks up its quotes and repeats its sums. Only what fits is marked as checked.'));return}
+const c=rows[pick],k=kind(c);o.append(el('blockquote','',c.quote));const v=el('p');v.append(el('span','tag t-'+k,WORD[k]));if(c.actual!=null&&c.stated)v.append(`. The report says ${c.stated}, the sources give ${Number(c.actual).toLocaleString('en-US',{maximumFractionDigits:3})}.`);o.append(v);if(c.note)o.append(el('p','',c.note));
+if(c.second_reader&&!c.second_reader.fits)o.append(el('p','t-ask','Second reader: '+c.second_reader.why));
+if(c.correction&&data.result){const s=el('section','b');s.append(el('h2','','Correction'),el('p','',c.correction));const w=el('div','row'),now=data.result.decisions[pick]?.action,i=pick;const btn=(t,a,m)=>{const b=el('button',m?'main':'',t);b.onclick=async()=>{try{const d=await api('/api/decide',{id,claim:i,action:a});data.result.decisions=d.decisions;data.corrected=d.corrected;paper(data.result.report);side();under()}catch(e){tell(e.message)}};return b};
+if(now)w.append(el('span','',now=='approve'?'Approved':'Rejected'),btn('Undo','undo'));else w.append(btn('Approve','approve',1),btn('Reject','reject'));s.append(w);o.append(s)}
+if(c.objections?.length){const s=el('section','b');s.append(el('h2','','A second reader objected, so the agent measured again'));c.objections.forEach(x=>s.append(el('p','',x)));o.append(s)}
+if(c.evidence?.length){const s=el('section','b');s.append(el('h2','',k=='ask'?'Evidence found':'Evidence, repeated by the program'));c.evidence.forEach(x=>s.append(el('pre','',x.type=='quote'?`${x.file}, line ${x.line}\n${x.text}`:`${x.sql||x.expr}\n→ ${x.type=='calc'?x.result:(x.result||[]).map(r=>r.join(', ')).join('\n')}`)));o.append(s)}
+if(c.other_figures?.length){const s=el('section','b');s.append(el('h2','',c.settled_by?'Another source differs, and this line settles it':'Another source differs, and nothing says which holds'));[...c.other_figures,...(c.settled_by?[c.settled_by]:[])].forEach(x=>s.append(el('pre','',`${x.file}, line ${x.line}\n${x.text}`)));o.append(s)}
+if(c.caught?.length){const s=el('section','b');s.append(el('h2','','Rejected answers'));c.caught.forEach(x=>s.append(el('pre','no',`The model said: ${x.answer.verdict}${x.answer.actual!=null?', '+x.answer.actual:''}\n${x.problems.join('\n')}`)));o.append(s)}}
+function under(){const o=$('under'),r=data.result;o.replaceChildren();
+if(r.not_covered.length){const s=el('section','sheet');s.append(el('h2','','Numbers nobody checked'));r.not_covered.forEach(u=>s.append(el('p','',`${u.number}, line ${u.line}: ${u.text}`)));o.append(s)}
+const f=el('section','sheet');f.append(el('h2','','Report with your approved corrections'));const p=el('pre','',data.corrected),s=el('button','','Download');s.onclick=()=>{const a=el('a');a.href=URL.createObjectURL(new Blob([data.corrected]));a.download='report-corrected.md';a.click()};f.append(p,s);o.append(f);
+const t=el('details','sheet');t.append(el('summary','','Every step the agent took'));const box=el('div');box.id='steps';t.append(box);t.ontoggle=async()=>{if(!t.open||box.childElementCount)return;try{(await api('/api/trace/'+id)).steps.forEach(x=>{const d=el('div');d.style.paddingLeft=x.depth*18+'px';d.append(el('span','n'+(x.passed===false?' t-contradicted':x.passed?' t-supported':''),x.name+(x.passed===false?' rejected':x.passed?' passed':'')),el('span','o',(x.input?x.input+' → ':'')+x.output),el('span','ms',(x.ms/1000).toFixed(1)+' s'));d.title=x.output;box.append(d)})}catch(e){tell(e.message)}};o.append(t);
+const l=el('section','sheet');l.append(el('h2','','Teach a definition'),el('p','soft','Kept for later reports, for example: active members are those with status "active".'));const i=el('input');i.type='text';i.setAttribute('aria-label','Definition');const b=el('button','','Remember');b.onclick=async()=>{try{await api('/api/learn',{rule:i.value});i.value='';tell('Remembered. It applies from the next check.')}catch(e){tell(e.message)}};const w=el('div','row');w.append(b);l.append(i,w);o.append(l)}
+</script></html>

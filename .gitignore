@@ -1,0 +1,6 @@
+.env*
+__pycache__/
+runs/
+memory.json
+workspace/
+SUBMISSION-DRAFT.md

@@ -1,0 +1,3 @@
+Tariff
+Berth fee: 740 crowns a day.
+Water: 12 crowns per cubic metre.

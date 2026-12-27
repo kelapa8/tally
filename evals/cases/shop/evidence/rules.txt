@@ -1,0 +1,5 @@
+How our numbers work
+The price list holds the prices of January. On 1 July 2025 every price went up by 10 percent, for orders from that day on.
+A discount is a percentage off the price of that day.
+Orders on the channel "test" are ours, not from customers, and never count.
+Net sales are sales after discounts minus returned items at the price that was paid.
