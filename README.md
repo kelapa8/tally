@@ -4,7 +4,7 @@ Tally checks every number in a report against the files it was written from. Eac
 
 **Future AGI Hacks, problem 05: Research and knowledge work.** Annual reports, grant reports and board papers carry numbers that few people check again, because tracing each one back takes hours. The mistakes are ordinary: a duplicate row, a cancelled order, the calendar year in place of the fiscal year. Asking a chatbot is quick, but you get a verdict you cannot check.
 
-[Watch the demo, under three minutes](demo-final.mp4)
+[Watch the demo, under three minutes](https://kelapa8.github.io/tally/)
 
 ![A report with its claims marked, and the evidence for one wrong figure](screenshot.png)
 
