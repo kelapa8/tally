@@ -58,10 +58,10 @@ class Sources:
         if name in self.tables: raise ValueError(f"{file}: another source has the same name")
         self.tables[name] = (file, head, [[c if c is None or isinstance(c, (int, float, str)) else c.isoformat()[:10] if hasattr(c, "isoformat") else str(c) for c in r] for r in rows[1:]])
 
-    def query(self, sql):
-        """Run one SELECT. Returns (columns, rows, tables read). Anything that is not a read of these tables is refused."""
+    def query(self, sql, tables=None):
+        """Run one SELECT. Returns (columns, rows, tables read). Anything that is not a read of these tables is refused. tables: other data to run it on."""
         db = sqlite3.connect(":memory:"); used, touched, counts = set(), set(), []; steps = [0]
-        for name, (_, head, rows) in self.all.items():
+        for name, (_, head, rows) in (tables or self.all).items():
             db.execute(f'CREATE TABLE "{name}" ({", ".join(chr(34) + h + chr(34) for h in head)})')
             db.executemany(f'INSERT INTO "{name}" VALUES ({", ".join("?" * len(head))})', rows)
         db.commit()

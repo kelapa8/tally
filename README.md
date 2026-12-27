@@ -13,12 +13,13 @@ Tally checks every number in a report against the files it was written from. Eac
 The model proposes and a program without AI decides (`tally/checker.py`). Before you see a verdict, that program repeats the evidence:
 
 - it runs the model's SQL again on your files, read only, and the figure must come out of it
-- a figure typed into the query instead of read from the data is refused
+- each number in the query is changed and the query is run again: a number that turns out to be part of the result was typed, not read, and the answer goes back. This is meant for mistakes, not for a determined forger (see Limits). Allowed are 0, 1, factors of 100, 1,000 or a million, common divisors such as 12 months, and a factor whose line is quoted (`tally/provenance.py`)
+- the query is run on shuffled data too: an answer that never changes proves nothing
 - a quote must stand on the exact line of the exact file or PDF page, and a sum may use only quoted numbers
-- the verdict must follow from the figure, including rounding and words such as "over" and "about"
+- the verdict must follow from the figure, including rounding and words such as "over", "no more than", "at least" and "about"; wording the program does not understand ("between", "not quite") goes to you
 - a comparison ("the most", "fell") needs a query that itself answers yes or no
 - a correction may not contain a figure, or a name from the data, that is not in the evidence
-- when sources disagree, the model must quote the other figure and the line that says which one holds; without such a line the claim goes to you, whatever the verdict
+- once the model reports that a source gives another figure, it must quote the line that says which one holds; without such a line the claim goes to you, whatever the verdict. The program does not look for a second figure by itself; the model and the second reader do
 
 A refused answer goes back to the model with the reason, at most three times. A second reader, another model call that does not see the first one's reasoning, then asks whether the evidence measures the right thing. Its objections go back to the agent once. Whatever is still open goes to you, marked as open. Numbers that no claim covers are listed, so nothing is skipped in silence.
 
@@ -52,12 +53,12 @@ env/bin/python evals/run.py --case relief     # one report with known errors
 env/bin/python evals/run.py --case relief --oneshot   # the same report pasted into a chat
 env/bin/python evals/table.py runs/eval-*     # one table over all runs
 env/bin/python evals/faults.py runs/eval-*    # plant lies in good answers, no model calls
-env/bin/python evals/hosted.py runs/eval-relief-*   # Future AGI's hosted evals, needs the two keys
+env/bin/python evals/hosted.py runs/eval-relief-*   # an eval task in Future AGI, needs the two keys
 ```
 
 ## Results
 
-Measured on 27 December 2026 on three reports made for this test (`shop`, `trial`, `fleet`: 37 claims, sources in Excel, PDF, CSV and text). They were committed before any model saw them, the agent was not changed before these runs were done, and the wrong figures are the ones a hurried reader would get. "Pasted into a chat" gives the same model the report and the complete files in one prompt.
+Measured on 27 December 2026 on three reports made for this test (`shop`, `trial`, `fleet`: 37 claims, sources in Excel, PDF, CSV and text). They were committed before any model saw them; the agent got two small changes after that commit and before the first run, and none until these runs were done, and the wrong figures are the ones a hurried reader would get. "Pasted into a chat" gives the same model the report and the complete files in one prompt.
 
 | | Model | Claims, all runs | Right | Sent to a person | True claim called wrong | Wrong or open claim passed |
 |---|---|---|---|---|---|---|
@@ -69,33 +70,64 @@ Measured on 27 December 2026 on three reports made for this test (`shop`, `trial
 
 - **The one that got through:** two documents give a different length for the same scale, 40 and 48 points. Sonnet chose the protocol, mentioned the other figure in its note, and marked the claim as matching. It should have gone to a person. This is fixed, see the next section.
 - **On accuracy alone the checker did not show a gain here.** The agent's tools do most of that work: without the checker and the second reader, one run per report was right 37 times out of 37. What the checker adds is that you do not have to take the model's word for it.
-- **Planted lies are caught.** We flipped verdicts, invented figures, changed quotes and typed figures into queries in 96 good answers from these runs. The checker refused 444 of 444. These are the kinds of lie it was written for.
+- **Planted lies are caught.** We flipped verdicts, invented figures, changed quotes and typed figures into queries in 96 good answers from these runs. The checker refused 444 of 444, but every typed figure in that test had the same simple form. A review later found other forms that passed; see the next section.
 - **Word overlap is not enough.** Future AGI's local `faithfulness` metric, without a language model behind it, accepted 10 of the same 96 good answers, because a number from a query shares few words with the sentence.
 
 ### After the test: sources that disagree
 
-The claim that got through led to the rule about disagreeing sources. A new report about it (`harbour`, 9 claims, three open conflicts, frozen before any run) gave 9 of 9 right with Haiku and with Sonnet. The version from before the rule also got 9 of 9 there, so this is a guarantee, not a measured gain: once a disagreement is named, the model can no longer settle it by preference. We also ran the three reports above again with the finished version, once with each model: of 74 claims, 72 right, 2 sent to a person, none wrong, and Sonnet now hands over the 40 or 48 points. Planted lies: 403 of 403 refused. Those reports were no longer unseen by then, so the table above keeps the first results.
+The claim that got through led to the rule about disagreeing sources. A new report about it (`harbour`, 9 claims, three open conflicts, frozen before any run) gave 9 of 9 right with Haiku and with Sonnet. The version from before the rule also got 9 of 9 there, so this is not a measured gain: once the model names a disagreement, it can no longer settle it by preference. We also ran the three reports above again with the version of that moment, once with each model: of 74 claims, 72 right, 2 sent to a person, none wrong, and Sonnet now hands over the 40 or 48 points. Planted lies: 403 of 403 refused. Those reports were no longer unseen by then, so the table above keeps the first results.
+
+### After a review: typed figures and limits
+
+An independent review of the published version, by another Claude session with its own scripts, found two serious errors:
+
+- **"No more than 40" was read as "more than 40".** With 45 people the right answer was refused and the wrong one shown as checked. The words around a number are now read as limits, tested below, on and above the limit. A second review found that "nobody waited more than 70 minutes" was still read as "more than 70". Now any negative word earlier in the sentence, outside a phrase the program knows, sends the claim to a person.
+- **A figure could still be typed**, as `5*100`, `1000/2` or `SUM(amount)*1.25`. The program now changes each number in the query and also runs the query on shuffled data. The planted lies have 16 kinds instead of 6, ten of them figures typed in another way or a yes/no query that is always the same: 806 of 806 refused in 63 good answers, 313 of 313 for the first six kinds.
+
+A new report full of limits (`workshop`, 11 claims, frozen before any run) gave 30 of 33 right in three runs, 3 to a person, none wrong. Two of those three were our fault: when exactly 45 were measured, "exactly 45" was refused as a correction of "fewer than 45". After that repair: 21 of 22, 1 to a person. The three first reports, run again with both models: 71 of 74 right, 3 to a person, none wrong. `harbour` with Haiku: 8 of 9, 1 to a person. `relief`: 13 of 14 with 1 to a person in the first round, 14 of 14 in the next.
 
 ### Future AGI's hosted eval
 
-`evals/hosted.py` sends two sentences for every figure Tally corrected: the correction, which should pass, and the report's own sentence, which should not. Both come with the same repeated evidence. On the example `relief`, `groundedness` on `turing_flash` agrees with the answer key on 10 of 12 sentences.
+`evals/hosted.py` sends two sentences for every figure Tally corrected: the correction, which should pass, and the report's own sentence, which should not. Both come with the same repeated evidence. An eval task of the Observe project scores them with `groundedness` on `turing_flash`, so every score and its reason stands in the Evals tab of the trace. Which sentence should pass stays on your computer; the evaluator never sees it.
 
-- **It found a gap.** At first it also refused "Of all regions, East received the most net". It was right: the evidence showed only that North was not first. The answer was correct, the proof was missing, and 14 of 18 corrected rankings in our earlier runs had the same gap. Now a name that a correction adds must be in the evidence too.
-- **On the other two the eval is wrong.** It accepts 36.0 for a measured 35.914, and it refuses "25.77 thousand" for 25,773. That is why the last word here is a program that calculates, and not a second opinion from a model.
+| Reports | Sentences | Agrees with the answer key | Right sentence refused | Wrong sentence accepted | No answer from the service |
+|---|---|---|---|---|---|
+| `relief`, the example | 12 | 11 | 0 | 1 | 0 |
+| `workshop`, `shop`, `trial`, `fleet`, new to the evaluator | 40 | 36 | 1 | 1 | 2 |
 
-Each score and its reason is a step in the project's trace, next to the traces of the runs.
+- **It found a gap.** In its first run it refused "Of all regions, East received the most net". It was right: the evidence showed only that North was not first. The answer was correct, the proof was missing, and 14 of 18 corrected rankings in our earlier runs had the same gap. Now a name that a correction adds must be in the evidence too.
+- **The three disagreements are the evaluator's, and the answer key stays as it is.** It accepts 36.0 for a measured 35.914, in 6 of 6 repeats and also when the evidence is that one number; it refuses 38,755 for a measured 38,755.22; and it accepts the old plan of 115 people although the quoted line says that 125 replaces it. That is why the last word here is a program that calculates, and not a second opinion from a model.
+- Before this we called the eval from inside a span. That writes the score as an attribute only, and the Evals tab stays empty; a screenshot showed us that.
+
+![The trace of one full run of the example in Future AGI](docs/future-agi-trace.png)
+
+![The Evals tab with the hosted scores of the example: 7 of 12 sentences accepted, the 6 corrections and one wrong sentence](docs/future-agi-evals.png)
 
 ### What evals and traces changed
 
 - **Found in a Future AGI trace:** three wrong figures went to a person although the agent had measured them. The trace showed the check refusing the right correction again and again. The planning step had copied "1714.6" from "1714.6 thousand dollars" and lost the unit. The program now puts it back, and that report (`relief`) went from 11 to 14 of 14.
 - Repeating the development reports showed a side effect of the rule about disagreeing sources: the agent counted the report itself as a second source and sent plain errors to a person. The report is no longer a source.
-- An invented figure typed into a query (`SELECT 5.1 FROM payments`) passed as evidence in 16 of 16 planted cases. Now each number in a query is changed and the query is run again: a result that moves along was typed, not read. All are refused.
+- An invented figure typed into a query (`SELECT 5.1 FROM payments`) passed as evidence in 16 of 16 planted cases. Now each number in a query is changed and the query is run again: a result that moves along was typed, not read. Planted figures of that form are all refused now, 54 of 54.
 - A trace showed the second reader refusing good evidence because it differed from the claim, which is the point of a contradiction. In the same run it had caught two real mistakes with units. It now knows the verdict, and its objections go back to the agent instead of straight to a person. On the three reports used for development, right answers with Haiku went from 25 to 35 of 39, one run each.
 - An early version passed "41 people joined, more than in any other year": 41 was right and the ranking was not. Comparisons are now claims of their own.
 
 ## Limits
 
-Scanned PDFs are refused, not read. If a source is itself wrong, Tally cannot tell. The program proves that a figure comes from the data, not that the query asks the right question; that is the second reader's job, and it is a model and can be wrong. A name in a correction is compared with the text in your tables, so "February" for a date like 2025-02 is not compared.
+Scanned PDFs are refused, not read. If a source is itself wrong, Tally cannot tell. The program proves that a figure comes from the data, not that the query asks the right question; that is the second reader's job, and it is a model and can be wrong. These things rest on that reader, and then on you:
+
+- a typed factor that the program allows but that does not belong there, such as a needless `* 1000`, or a factor that stands in a quoted line about something else
+- a figure that is typed in disguise, for example built from pieces of text or from a sum of ones. A reviewer got 11 of 31 such forms accepted. We have not seen a model write one by accident
+- a yes/no query that depends on the data but compares the wrong things
+- a second figure in the sources that nobody mentions, and a quoted line that sounds like a rule but settles nothing
+- added words in a correction that are neither a figure nor a name from the data
+
+ A name in a correction is compared with the text in your tables, so "February" for a date like 2025-02 is not compared.
+
+Some right answers are refused, and a person decides instead: limits in words the program reads as a plain number ("40 people or fewer", "stayed within 40", "topped 40"), sentences with a negative word before a limit, and averages per quarter or per week that divide by a typed 4 or 52.
+
+## History of this repository
+
+Tally was built from 27 December 2026 on. The first commit here is a clean export of a local repository, so the early steps are not visible as commits; later changes are.
 
 ## Data
 

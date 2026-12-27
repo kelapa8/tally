@@ -65,6 +65,14 @@ class Agent(unittest.TestCase):
             def __call__(self, p): return json.dumps([{"quote": "North received 1714.6 thousand dollars", "stated": "1714.6", "needs": "sum"}]) if p.startswith("You prepare") else super().__call__(p)
         a = json.dumps({"verdict": "contradicted", "actual": 1833800, "evidence": [{"type": "query", "sql": "SELECT x*1000 FROM a"}], "correction": "North received 1833.8 thousand dollars", "note": "n"})
         c = Tally(M([a] * 3), Sources(d / "e"), d / "run", workers=1).run("# R\nNorth received 1714.6 thousand dollars.\n")["claims"][0]; self.assertEqual((c["verdict"], c["status"], c["stated"]), ("contradicted", "checked", "1714.6 thousand"))
+    def test_two_corrections_in_one_sentence(self):
+        both = {"0": {"action": "approve"}, "1": {"action": "approve"}}; q = "We had 40 men and 9 women"
+        r = {"report": f"# R\n{q}.\nThe end.\n", "decisions": {}, "claims": [{"quote": q, "correction": "We had 38 men and 9 women"}, {"quote": q, "correction": "We had 40 men and 7 women"}]}
+        for d in (both, dict(reversed(both.items()))): r["decisions"] = d; self.assertEqual(apply(r)[0], "# R\nWe had 38 men and 7 women.\nThe end.\n")
+        r["decisions"] = {"1": {"action": "approve"}}; self.assertEqual(apply(r)[0], "# R\nWe had 40 men and 7 women.\nThe end.\n"); r["decisions"] = {}; self.assertEqual(apply(r)[0], r["report"])
+        r["claims"][1]["quote"] = "40 men and 9 women"; r["claims"][1]["correction"] = "40 men and 7 women"; r["decisions"] = both; self.assertIn("We had 38 men and 7 women.", apply(r)[0])
+        r["claims"][1]["correction"] = "39 men and 9 women"
+        with self.assertRaisesRegex(ValueError, "same words"): apply(r)
     def test_parse(self):
         self.assertEqual(parse('Sure [1]? {"a": 1}'), [1]); self.assertEqual(parse('x {bad} {"a": [1]} y'), {"a": [1]})
         with self.assertRaises(ValueError): parse("none")

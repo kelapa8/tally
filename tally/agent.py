@@ -1,5 +1,5 @@
 """The agent: plan the claims, investigate each one with tools, have the evidence repeated, ask a person about the rest."""
-import concurrent.futures as cf, datetime as dt, json, pathlib, re
+import concurrent.futures as cf, datetime as dt, difflib, json, pathlib, re
 from .checker import check, squash, uncovered, with_unit
 from .trace import Tracer, put
 
@@ -31,12 +31,13 @@ Answer:
   "actual": the measured number in the same unit as the claim's number written out in full (4.2 million is 4200000), or null,
   "evidence": [{{"type": "query", "sql": "..."}} or {{"type": "quote", "file": "...", "line": 3, "text": "words copied exactly"}}
      or {{"type": "calc", "expr": "84000 + 11500"}}],
-  calc may use only numbers that stand in your quotes, with + - * / and 100. In a query, never type a figure you read in a text: read it from the table lines, or quote it and use calc.
+  calc may use only numbers that stand in your quotes, with + - * / and 100. In a query, never type a figure you read in a text or worked out yourself: read it from the table lines, or quote it and use calc.
+  Each number in the query is changed and the query run again. A number that is part of the result is refused, except 0, 1, a factor of 100, 1000 or a million, and a factor (1.609, or 1.1 for "10 percent more") whose line you also give as a quote. Do not write comments, printf or RECURSIVE.
   For a claim without a number (a trend, ranking or comparison) leave "stated" "" and "actual" null, and make the evidence a query that
   returns one cell: 1 if the wording is true, 0 if it is false. When your correction names something else ("East" for "North"), add a query that returns that name. When only a text line speaks to it, quote that line.
   "correction": the claim rewritten to be true, changing only what is wrong, with figures rounded the way the claim rounds them, or null,
   "other_figures": lines in the source files that give a different figure for the same thing, as [{{"type": "quote", ...}}]; [] when there are none,
-  "settled_by": when there are other figures, the quote of the line that says which figure holds (a correction, a replacement, a rule), or null when no line does,
+  "settled_by": when there are other figures, the quote of the line that says which figure holds (a correction, a replacement, a rule; a line that only gives another figure or unit does not), or null when no line does,
   "note": one plain sentence that tells the reader why}}
 Your evidence is run again by a program. The query must return the actual number itself, in the claim's unit, so do percentages and differences in SQL.
 When there is a number to check, judge that number only; words around it that compare or rank ("fell to", "the most") are checked as a claim of their own.
@@ -170,12 +171,23 @@ class Tally:
         self.trace.close(); (self.folder / "result.json").write_text(json.dumps(out, indent=1, default=str)); return out
 
 
-def apply(result):
-    """The corrected report. Only corrections a person approved are used, and each must match exactly one place."""
-    text, done = result["report"], []
+def edits(result):
+    """{claim: [(from, to, new text)]}: only the words that change, as places in the report. Two claims in one sentence can then both be corrected."""
+    text, out = result["report"], {}
     for key, d in result["decisions"].items():
         c = result["claims"][int(key)]
         if d["action"] != "approve" or not c.get("correction"): continue
         if text.count(c["quote"]) != 1: raise ValueError(f"'{c['quote']}' is not in one place only; edit it by hand")
-        text = text.replace(c["quote"], c["correction"]); done.append(key)
-    return text, done
+        at = text.index(c["quote"]); old, new = (re.findall(r"\w+(?:[.,]\w+)*|\s+|.", x, re.S) for x in (c["quote"], c["correction"])); place = [at]
+        for w in old: place.append(place[-1] + len(w))
+        out[key] = [(place[i], place[j], "".join(new[a:b])) for kind, i, j, a, b in difflib.SequenceMatcher(None, old, new, autojunk=False).get_opcodes() if kind != "equal"]
+    return out
+
+
+def apply(result):
+    """The corrected report. Only corrections a person approved are used, and each must match exactly one place."""
+    text, todo = result["report"], edits(result); places = sorted({e for x in todo.values() for e in x})
+    for a, b in zip(places, places[1:]):
+        if b[0] < a[1] or b[0] == a[0]: raise ValueError("two approved corrections change the same words; approve one of them")
+    for i, j, new in reversed(places): text = text[:i] + new + text[j:]
+    return text, list(todo)
