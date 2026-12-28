@@ -25,7 +25,7 @@ class Desk:
         if "You called" not in p and "objected" not in p: return json.dumps({"tool": "query", "sql": f"SELECT units FROM sales WHERE region='{who}'"})
         f = "TOTAL" if "objected" in p else "SUM"; bad = who in WRONG
         return json.dumps({"verdict": "contradicted" if bad else "supported", "actual": UNITS[who], "evidence": [{"type": "query", "sql": f"SELECT {f}(units) FROM sales WHERE region='{who}'"}], "correction": f"{who} sold {UNITS[who]} units" if bad else None, "note": "n"})
-def plain(r): return {k: v for k, v in r.items() if k not in ("at", "calls")}
+def plain(r): return {k: v for k, v in r.items() if k not in ("at", "calls", "run")}
 class Resume(unittest.TestCase):
     def setUp(self):
         t = tempfile.TemporaryDirectory(); self.addCleanup(t.cleanup); self.d = pathlib.Path(t.name); (self.d / "e").mkdir(); self.csv = self.d / "e/sales.csv"; self.csv.write_text("region,units\n" + "".join(f"{k},{v}\n" for k, v in UNITS.items()))
@@ -144,6 +144,27 @@ Tally(Slow(),Sources({str(self.d / 'e')!r}),{str(self.d / 'run')!r},workers=4).r
         m = Learn(); self.go(m, memory=mem); self.assertFalse(any("Units include returns" in p for *_, p in m.calls))
     def test_definition_learned_before_the_run_is_used(self):
         m = Desk(); t = Tally(m, Sources(self.d / "e"), self.d / "run", memory=self.d / "m.json", workers=1); t.learn("Units include returns"); t.run(REPORT); self.assertTrue(all("Units include returns" in p for k, _, p in m.calls if k != "plan"))
+    def test_unusable_list_is_asked_again_and_never_kept(self):
+        """A reply without a usable list, for the plan or the second reader: once more within the run, and again on resume."""
+        for kind in ("plan", "second"):
+            for junk in ("Sorry, no.", '{"a": 1}', "See [1]."):
+                class Junk(Desk):
+                    left = 1
+                    def __call__(self, p):
+                        r = super().__call__(p)
+                        if self.calls[-1][0] == kind and self.left: self.left -= 1; return junk
+                        return r
+                f = f"{kind}{len(junk)}"; m = Junk(); r = self.go(m, folder=f); self.assertEqual(([c["status"] for c in r["claims"]], r["unfinished"]), (["checked"] * 5, [])); again = [p for k, _, p in m.calls if k == kind]
+                self.assertEqual((len(again), "could not be used" in again[1], r["calls"]["new"]), ({"plan": 3, "second": 2}[kind], True, len(m.calls))); m = Desk(); self.go(m, folder=f, resume=True); self.assertEqual(m.calls, [])  # the plan takes two passes here anyway
+                bad = Junk(); bad.left = 99
+                if kind == "plan":
+                    with self.assertRaisesRegex(RuntimeError, "could not be used"): self.go(bad, folder=f + "b")
+                else: self.assertEqual(self.go(bad, folder=f + "b")["unfinished"], [0, 1, 2, 3, 4])
+                self.assertEqual([c["status"] for c in self.go(Desk(), folder=f + "b", resume=True)["claims"]], ["checked"] * 5)
+    def test_approval_does_not_enter_another_run_in_the_same_folder(self):
+        self.go(Desk()); p = self.d / "run/result.json"; r = json.loads(p.read_text()); r["decisions"] = {"2": {"action": "approve"}}; p.write_text(json.dumps(r)); old = p.read_text(); (self.d / "e/more.txt").write_text("A new source.\n")
+        self.stopped(4); self.assertFalse(p.exists()); self.assertEqual((self.d / "run/result-before.json").read_text(), old)
+        p.write_text(old); self.assertEqual(self.go(Desk(), resume=True)["decisions"], {})  # not even when the old file is put back
     def test_model_reply_is_saved_before_it_is_used(self):
         self.stopped(1); db = sqlite3.connect(self.d / "run/checkpoint.db"); self.assertEqual([n.split(" ")[0] for n, in db.execute("SELECT name FROM steps ORDER BY n")], ["run", "plan"]); db.close()
 if __name__ == "__main__": unittest.main()

@@ -1,6 +1,6 @@
 """Every answer of the model, saved before it is used, so that a stopped run can go on.
 A claim is never saved as "done". On resume the saved answers are played back and the program repeats all evidence again."""
-import hashlib, json, os, pathlib, sqlite3, threading
+import hashlib, json, os, pathlib, secrets, sqlite3, threading
 
 
 class Refused(ValueError):
@@ -37,7 +37,8 @@ class Checkpoint:
             path.unlink(); self._open(path, resume)  # a new run does not need the old file
         try:
             if resume: self._load(who)
-            else: self.put("run", who)
+            else: self.put("run", {**who, "id": secrets.token_hex(8)})
+            self.id = self.get("run")["id"]
         except BaseException: self.db.close(); raise
 
     def _open(self, path, resume):
@@ -65,11 +66,15 @@ class Checkpoint:
         with self.lock:
             text = json.dumps(body); total = link(self.sum, self.n + 1, name, text); self.db.execute("INSERT INTO steps VALUES (?, ?, ?, ?)", (self.n + 1, name, text, total)); self.n += 1; self.sum = total; self.saved[name] = body
 
+    def count(self):
+        with self.lock: self.new += 1
+
     def answer(self, step, prompt, ask):
         """(reply, was it saved before). A call that fails is not saved, so it is asked again on resume."""
         name = f"{step} {sha(prompt)}"; reply = self.get(name)
-        with self.lock: self.new, self.old = self.new + (reply is None), self.old + (reply is not None)
-        if reply is not None: return reply, True
+        if reply is not None:
+            with self.lock: self.old += 1
+            return reply, True
         reply = ask(prompt); self.put(name, reply); return reply, False
 
     def groups(self, turn, ids):

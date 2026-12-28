@@ -99,19 +99,31 @@ class Tally:
     def learn(self, rule):
         rows = json.loads(self.memory.read_text()) if self.memory.exists() else []; rows.append({"rule": rule.strip(), "at": dt.datetime.now(dt.timezone.utc).isoformat()}); self.memory.write_text(json.dumps(rows, indent=1))
 
-    def ask(self, prompt, parent, step):
+    def ask(self, prompt, parent, step, needs=None):
+        """needs: a key that each item of the listed reply must have. A list that cannot be used is asked for once more; it is never saved, so that resume can ask again."""
         with self.trace.span(step, "LLM", parent, **{"gen_ai.request.model": self.model.name, "input.value": prompt}) as s:
-            def call(p):
+            def once(p):
+                self.steps.count()
                 try: reply = self.model(p)
                 except Exception as e: raise NoAnswer(f"{type(e).__name__}: {e}"[:300]) from None
                 if not isinstance(reply, str) or not reply.strip(): raise NoAnswer("the reply was empty")
+                return reply
+            def usable(reply):
+                try: got = parse(reply)
+                except ValueError: return False
+                return isinstance(got, list) and all(isinstance(x, dict) and needs in x for x in got)
+            def call(p):
+                reply = once(p)
+                if needs is None or usable(reply): return reply
+                reply = once(p + "\n\nYour last reply could not be used. Reply with the JSON list only, as described above.")
+                if not usable(reply): raise NoAnswer("the reply could not be used: no JSON list as asked for")
                 return reply
             reply, saved = self.steps.answer(step, prompt, call); put(s, output__value=reply, tally__from_checkpoint=saved); return reply
 
     def plan(self, report, parent):
         claims, missed = [], ""
         for _ in range(2):
-            got = parse(self.ask(PLAN.format(report=report, missed=missed), parent, "plan"))
+            got = parse(self.ask(PLAN.format(report=report, missed=missed), parent, "plan", "quote"))
             lines = [squash(x) for x in report.splitlines()]
             for c in got if isinstance(got, list) else []:
                 ok = isinstance(c, dict) and squash(c.get("quote", "")) and any(squash(c["quote"]) in x for x in lines) and str(c.get("stated") or "") in c["quote"]
@@ -163,7 +175,7 @@ class Tally:
     def _review(self, items, parent):
         if not items: return
         text = "\n".join(json.dumps({"id": i, "claim": r["quote"], "number": r["stated"], "verdict": r["verdict"], "evidence": r["evidence"], "other_figures": r.get("other_figures") or [], "settled_by": r.get("settled_by")}, default=str) for i, r in items)
-        try: got = {g["id"]: g for g in parse(self.ask(REVIEW.format(overview=self.src.overview(), memory=self.known, items=text), parent, "second reader"))}
+        try: got = {g["id"]: g for g in parse(self.ask(REVIEW.format(overview=self.src.overview(), memory=self.known, items=text), parent, "second reader", "id"))}
         except NoAnswer as e:
             for _, r in items: r.update(status="ask", unfinished=True, problems=[f"The second reader did not answer: {e}"])
             return
@@ -176,12 +188,16 @@ class Tally:
         """resume: go on with the run in this folder. Refused when the report, the sources, the settings or the program changed, or the checkpoint is damaged."""
         try:
             self.known = self.rules(); self.steps = Checkpoint(self.folder / "checkpoint.db", identity(report, self.src, self.model, self.checker, self.reviewer, self.max_steps, self.known), resume)
-            try: return self._run(report, resume)
+            try:
+                place = self.folder / "result.json"
+                if not resume and place.exists(): os.replace(place, self.folder / "result-before.json")  # another run's result and approvals
+                return self._run(report, resume)
             finally: self.steps.close()
         finally: self.trace.close()
 
     def _run(self, report, resume):
-        place = self.folder / "result.json"; before = json.loads(place.read_text()) if resume and place.exists() else {"decisions": {}}
+        place = self.folder / "result.json"; before = json.loads(place.read_text()) if resume and place.exists() else {}
+        if before.get("run") != self.steps.id: before = {"decisions": {}}
         with self.trace.span("tally", "AGENT", **{"input.value": report, "tally.resumed": resume}) as root:
             self.say("Going on where the run stopped" if resume else "Listing the claims"); claims, left = self.plan(report, root); self.say(f"{len(claims)} claims to check"); self.live[:] = [{**c, "status": "running"} for c in claims]
             with cf.ThreadPoolExecutor(self.workers) as ex:
@@ -196,7 +212,7 @@ class Tally:
                     self.review({n + 1: r for n, r in fresh.items()}, root, 2)
                     for n, r in fresh.items(): rows[n] = self.live[n] = r
             same = lambda n: n < len(rows) and all(rows[n].get(k) == before["claims"][n].get(k) for k in ("quote", "stated", "status", "verdict", "correction"))
-            out = {"at": dt.datetime.now(dt.timezone.utc).isoformat(), "model": self.model.name, "sources": self.src.hashes, "claims": rows, "not_covered": left, "report": report, "decisions": {k: d for k, d in before["decisions"].items() if same(int(k))},
+            out = {"run": self.steps.id, "at": dt.datetime.now(dt.timezone.utc).isoformat(), "model": self.model.name, "sources": self.src.hashes, "claims": rows, "not_covered": left, "report": report, "decisions": {k: d for k, d in before["decisions"].items() if same(int(k))},
                    "unfinished": [n for n, r in enumerate(rows) if r.get("unfinished")], "calls": {"new": self.steps.new, "from_checkpoint": self.steps.old}}
             put(root, output__value={"checked": sum(r["status"] == "checked" for r in rows), "ask": sum(r["status"] == "ask" for r in rows), "not_covered": len(left), "unfinished": len(out["unfinished"])})
         draft = place.with_suffix(".new"); draft.write_text(json.dumps(out, indent=1, default=str)); os.replace(draft, place); return out
