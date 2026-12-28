@@ -67,16 +67,17 @@ def omega(job, workers, run, place, resume, note):
     try:
         send({"start": {"run": run, "place": str(place), "workers": workers, "resume": resume}})
         with cf.ThreadPoolExecutor(workers) as ex:
-            first = True
+            coming = 0
             for line in p.stdout:
                 d = message(line)
                 if d is None: continue
                 if "status" in d: end = d
                 elif d["step"] in ("plan", "claim", "second", "again", "third", "finish"):
                     note(d["step"] + (f" {d['n']}" if d.get("n") is not None else ""))
-                    if first and d["step"] == "claim":  # claims start in order, so those before the first one were finished before the stop: show them now
-                        for n in range(d["n"]): ex.submit(do, {"step": "claim", "n": n})
-                    first = False; ex.submit(do, d)
+                    if d["step"] == "claim":  # claims start in order, so one that is passed over was finished before the stop: show it now
+                        for n in range(coming, d["n"]): ex.submit(do, {"step": "claim", "n": n})
+                        coming = d["n"] + 1
+                    ex.submit(do, d)
     finally:
         if p.poll() is None and not end: p.kill()
         p.wait(); reader.join(5)

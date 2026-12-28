@@ -33,8 +33,9 @@ class Slow(Desk):
 Tally(Slow(),Sources({str(self.d / 'e')!r}),{str(self.d / 'run')!r},workers={workers}).run(REPORT)"""
         p = subprocess.Popen([sys.executable, "-c", code], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True); self.addCleanup(p.stdout.close); self.addCleanup(p.stderr.close); return p
     def child(self, p):
+        """Omega's process, not the short `node --version` before it."""
         for _ in range(100):
-            out = subprocess.run(["pgrep", "-P", str(p.pid), "node"], capture_output=True, text=True).stdout.split()
+            out = subprocess.run(["pgrep", "-P", str(p.pid), "-f", "run.mjs"], capture_output=True, text=True).stdout.split()
             if out: return int(out[0])
             time.sleep(.05)
         self.fail("no Omega process")
@@ -76,6 +77,24 @@ Tally(Slow(),Sources({str(self.d / 'e')!r}),{str(self.d / 'run')!r},workers={wor
             def investigate(self, c, *a, before=None): return {"quote": "q", "status": "checked", "verdict": "new" if before else "old"}
             def review(self, rows, root, turn): self.seen.append((turn, [r["verdict"] for r in rows.values()])); [r.update(second_reader={"fits": turn == 2, "why": "w"}) for r in rows.values()]
         t = Stub(); Job(t, "", None).third(); self.assertEqual(t.seen, [(1, ["old"]), (2, ["new"])])
+    def test_claims_finished_out_of_order_show_too(self):
+        """South was slow and still open at the stop, while East and West were done. Omega starts South and Mid; East and West must show before Mid is asked."""
+        import threading
+        from test_resume import Stop
+        late = threading.Event()
+        class Slow(Desk):
+            def __call__(self, p):
+                if "Claim: South" in p: late.wait(10); raise Stop
+                if "Claim: Mid" in p: late.set(); time.sleep(.3); raise Stop
+                return super().__call__(p)
+        with self.assertRaises(Stop): self.go(Slow(), workers=2)
+        seen = {}
+        class Look(Desk):
+            def __call__(self, p):
+                if "Claim: Mid" in p: seen.setdefault("mid", [c["status"] for c in t.live])
+                if "Claim: South" in p: time.sleep(.3)
+                return super().__call__(p)
+        t = Tally(Look(), Sources(self.d / "e"), self.d / "run", workers=2); r = t.run(REPORT, resume=True); self.assertEqual(sorted(t.started[:2]), ["claim 1", "claim 4"]); self.assertEqual([seen["mid"][n] for n in (0, 2, 3)], ["checked"] * 3); self.assertEqual([c["status"] for c in r["claims"]], ["checked"] * 5)
     def test_the_order_of_another_run_is_not_used(self):
         self.stopped(8); d = json.loads(self.place().read_text()); d["run"] = "another"; self.place().write_text(json.dumps(d)); self.assertEqual(self.order(Desk(), resume=True)[0][0], "plan")
     def test_a_checkpoint_omega_cannot_use(self):
