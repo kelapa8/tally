@@ -9,12 +9,12 @@ PORT, WORK, CASES, LIMIT = 8321, ROOT / "workspace", ROOT / "evals/cases", 8_000
 RUNS, LOCK = {}, threading.Lock()
 
 
-def start(report, evidence, folder):
+def start(report, evidence, folder, resume=False):
     """Runs in the background; the page asks for progress."""
     key = folder.name; RUNS[key] = {"log": [], "state": "running"}
     def work():
         try:
-            t = Tally(Model(), Sources(evidence), folder, memory=WORK / "definitions.json", say=RUNS[key]["log"].append); RUNS[key].update(live=t.live, report=report); t.run(report); RUNS[key]["state"] = "done"
+            t = Tally(Model(), Sources(evidence), folder, memory=WORK / "definitions.json", say=RUNS[key]["log"].append); RUNS[key].update(live=t.live, report=report); t.run(report, resume); RUNS[key]["state"] = "done"
         except Exception as e: RUNS[key].update(state="failed", error=f"{type(e).__name__}: {e}"[:400])
     threading.Thread(target=work, daemon=True).start(); return key
 
@@ -38,12 +38,29 @@ def begin(d):
             if "base64" in f: base64.b64decode(f["base64"], validate=True)
         evidence = folder / "evidence"; evidence.mkdir(parents=True)
         for f in files: (evidence / f["name"]).write_bytes(base64.b64decode(f["base64"], validate=True) if "base64" in f else str(f["text"]).encode())
-    folder.mkdir(parents=True, exist_ok=True); return {"id": start(report, evidence, folder)}
+    folder.mkdir(parents=True, exist_ok=True); (folder / "job.json").write_text(json.dumps({"case": d.get("case") or None, "report": report})); return {"id": start(report, evidence, folder)}
+
+
+def running(key): return RUNS.get(key, {}).get("state") == "running"
+
+
+def resumable(key):
+    """A run that stopped before its result, or whose result has claims the model did not answer for."""
+    p = WORK / key; return not running(key) and (p / "job.json").exists() and (p / "checkpoint.db").exists() and (not (p / "result.json").exists() or bool(json.loads((p / "result.json").read_text()).get("unfinished")))
+
+
+def resume(d):
+    with LOCK:
+        key = d["id"]; folder = folder_of(key)
+        if not resumable(key): raise ValueError("this run is still going, is finished, or has no checkpoint")
+        job = json.loads((folder / "job.json").read_text()); return {"id": start(job["report"], CASES / job["case"] / "evidence" if job["case"] else folder / "evidence", folder, True)}
 
 
 def decide(d):
     with LOCK:
-        p = folder_of(d["id"]) / "result.json"; r = json.loads(p.read_text()); n = d["claim"]
+        p = folder_of(d["id"]) / "result.json"
+        if running(d["id"]): raise ValueError("wait until the check is done")
+        r = json.loads(p.read_text()); n = d["claim"]
         if type(n) is not int or not 0 <= n < len(r["claims"]) or d["action"] not in ("approve", "reject", "undo"): raise ValueError("unknown decision")
         if d["action"] == "undo": r["decisions"].pop(str(n), None)
         else: r["decisions"][str(n)] = {"action": d["action"]}
@@ -59,7 +76,7 @@ def learn(d):
 
 
 def status(key):
-    folder_of(key); run = RUNS.get(key, {"log": [], "state": "done"}); out = dict(run, log=run["log"][-40:]); p = WORK / key / "result.json"
+    folder_of(key); p = WORK / key / "result.json"; run = RUNS.get(key, {"log": [], "state": "done" if p.exists() else "stopped"}); out = dict(run, log=run["log"][-40:], resumable=resumable(key))
     if run["state"] == "done" and p.exists(): r = json.loads(p.read_text()); out["result"] = r; out["corrected"] = apply(r)[0]
     return out
 
@@ -101,7 +118,7 @@ class Page(BaseHTTPRequestHandler):
         try:
             n = int(self.headers.get("Content-Length", 0))
             if not 0 < n <= LIMIT: raise ValueError("too large")
-            d = json.loads(self.rfile.read(n)); do = {"/api/run": begin, "/api/decide": decide, "/api/learn": learn}.get(self.path)
+            d = json.loads(self.rfile.read(n)); do = {"/api/run": begin, "/api/resume": resume, "/api/decide": decide, "/api/learn": learn}.get(self.path)
             self.send(200, do(d)) if do else self.send(404, {"error": "not found"})
         except (ValueError, KeyError, TypeError, OSError) as e: self.send(400, {"error": str(e)})
 

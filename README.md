@@ -44,6 +44,15 @@ Pick an example, or paste a report and add its files (.csv, .xlsx, .pdf, .md, .t
 
 `TALLY_PROVIDER` (`claude-cli`, `anthropic`, `openai`) and `TALLY_MODEL` choose the model.
 
+## When a check stops halfway
+
+Every answer of the model is saved in `checkpoint.db` before it is used. If the program is killed, or the model does not answer for one claim, the page offers "Continue this check". In code: `Tally(...).run(report, resume=True)` with the same folder.
+
+- **Nothing is marked as done.** The saved answers are played back and the program repeats every piece of evidence, so a claim is checked again by the program but not by the model. Only a call that was under way when the program died is asked again.
+- **A model that does not answer costs one claim, not the run.** That claim says "Not checked" and goes to a person until you continue.
+- **It refuses to continue** when the report, a source file, the model, a setting, a confirmed definition or the program itself changed, when the checkpoint is damaged, or when another program is using the run.
+- The checkpoint holds the model's answers as plain text on your disk. Its checksums find damage. They do not stop somebody who rewrites the file on purpose; such an answer still has to pass the evidence check, but the second reader's opinion could be forged that way.
+
 ## Tracing and evals with Future AGI
 
 Every run writes an OpenTelemetry trace with Future AGI's span kinds: the agent, each claim, each model call, each tool call, and each repeat of the evidence as a guardrail. The page shows it under "Every step the agent took". Set `FI_API_KEY` and `FI_SECRET_KEY` to send it to Future AGI as well; the trace contains your report and what was read from the files.

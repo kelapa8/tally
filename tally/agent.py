@@ -1,6 +1,7 @@
 """The agent: plan the claims, investigate each one with tools, have the evidence repeated, ask a person about the rest."""
-import concurrent.futures as cf, datetime as dt, difflib, json, pathlib, re
+import concurrent.futures as cf, datetime as dt, difflib, json, os, pathlib, re
 from .checker import check, squash, uncovered, with_unit
+from .checkpoint import Checkpoint, identity
 from .trace import Tracer, put
 
 PLAN = """You prepare a fact check of a report. List every checkable claim: each statement with a number, date, ranking, trend or comparison.
@@ -81,10 +82,14 @@ def parse(text):
     raise ValueError("no JSON in the reply")
 
 
+class NoAnswer(RuntimeError):
+    """The model could not be reached or said nothing. The claim is then not checked, and asked again on resume."""
+
+
 class Tally:
     def __init__(self, model, sources, folder, memory=None, checker=True, reviewer=True, say=lambda *a: None, workers=4, max_steps=8):
         self.model, self.src, self.folder, self.say = model, sources, pathlib.Path(folder), say; self.checker, self.reviewer, self.workers, self.max_steps = checker, reviewer, workers, max_steps
-        self.folder.mkdir(parents=True, exist_ok=True); self.trace = Tracer(self.folder); self.memory = pathlib.Path(memory) if memory else None; self.live = []
+        self.folder.mkdir(parents=True, exist_ok=True); self.trace = Tracer(self.folder); self.memory = pathlib.Path(memory) if memory else None; self.live = []; self.known = self.rules()
 
     def rules(self):
         """Definitions a person confirmed earlier. They apply to later reports too."""
@@ -96,7 +101,12 @@ class Tally:
 
     def ask(self, prompt, parent, step):
         with self.trace.span(step, "LLM", parent, **{"gen_ai.request.model": self.model.name, "input.value": prompt}) as s:
-            reply = self.model(prompt); put(s, output__value=reply); return reply
+            def call(p):
+                try: reply = self.model(p)
+                except Exception as e: raise NoAnswer(f"{type(e).__name__}: {e}"[:300]) from None
+                if not isinstance(reply, str) or not reply.strip(): raise NoAnswer("the reply was empty")
+                return reply
+            reply, saved = self.steps.answer(step, prompt, call); put(s, output__value=reply, tally__from_checkpoint=saved); return reply
 
     def plan(self, report, parent):
         claims, missed = [], ""
@@ -113,13 +123,17 @@ class Tally:
         return claims, uncovered(report, claims)
 
     def investigate(self, claim, report, parent, before=None):
-        """before is an earlier answer that the second reader objected to."""
+        """before is an earlier answer that the second reader objected to. A model that does not answer costs this claim, not the run."""
+        try: return self._investigate(claim, report, parent, before)
+        except NoAnswer as e: return {**{k: claim[k] for k in ("quote", "stated", "needs")}, "verdict": "unverifiable", "status": "ask", "note": "Not checked: the model did not answer. Continue the run to check it.", "evidence": [], "correction": None, "actual": None, "problems": [str(e)], "caught": [], "unfinished": True}
+
+    def _investigate(self, claim, report, parent, before):
         log, tries, wrong = [], 0, list(before["caught"]) if before else []
         if before: log.append(f"Your earlier answer was {json.dumps({k: before.get(k) for k in ('verdict', 'actual', 'evidence', 'correction')}, default=str)}\nA second reader objected: {before['second_reader']['why']}\nIf that is right, measure again. If it is wrong, answer with evidence that settles the point.")
         claim = {k: claim[k] for k in ("quote", "stated", "needs")}
         with self.trace.span("claim", "CHAIN", parent, **{"input.value": claim["quote"]}) as s:
             for step in range(self.max_steps):
-                prompt = WORK.format(overview=self.src.overview(), memory=self.rules(), context=report, history="\n".join(log), **claim)
+                prompt = WORK.format(overview=self.src.overview(), memory=self.known, context=report, history="\n".join(log), **claim)
                 try: a = parse(self.ask(prompt, s, "investigate"))
                 except ValueError as e: log.append(f"Problem: {e}. Reply with JSON only."); continue
                 if not isinstance(a, dict): log.append("Problem: reply with one JSON object."); continue
@@ -129,7 +143,7 @@ class Tally:
                         except ValueError as e: out = {"error": str(e)}
                         put(t, output__value=out)
                     log.append(f"You called {json.dumps(a)}\nResult: {json.dumps(out)[:4000]}"); continue
-                a["stated"] = claim["stated"]; a.pop("needs_person", None); a.pop("conflict", None)
+                a["stated"] = claim["stated"]; [a.pop(k, None) for k in ("needs_person", "conflict", "second_reader", "objections", "unfinished")]
                 with self.trace.span("repeat evidence", "GUARDRAIL", s, **{"input.value": a}) as g:
                     problems = check(claim["quote"], a, self.src); put(g, output__value=problems or "passed", tally__passed=not problems)
                 if not problems or not self.checker:
@@ -141,34 +155,51 @@ class Tally:
                  "problems": wrong[-1]["problems"] if wrong else ["no usable answer"], "caught": wrong}
             put(s, output__value=r); return r
 
-    def review(self, rows, parent):
-        """A second reader sees claim and evidence, not the first reader's reasoning. Doubt goes to a person."""
-        items = [(i, r) for i, r in enumerate(rows, 1) if r["status"] == "checked"]
+    def review(self, rows, parent, turn):
+        """A second reader sees claim and evidence, not the first reader's reasoning. Doubt goes to a person. rows: {number: claim}"""
+        rows = {i: r for i, r in rows.items() if r["status"] == "checked"}
+        for group in self.steps.groups(turn, list(rows)): self._review([(i, rows[i]) for i in group if i in rows], parent)
+
+    def _review(self, items, parent):
         if not items: return
         text = "\n".join(json.dumps({"id": i, "claim": r["quote"], "number": r["stated"], "verdict": r["verdict"], "evidence": r["evidence"], "other_figures": r.get("other_figures") or [], "settled_by": r.get("settled_by")}, default=str) for i, r in items)
-        try: got = {g["id"]: g for g in parse(self.ask(REVIEW.format(overview=self.src.overview(), memory=self.rules(), items=text), parent, "second reader"))}
+        try: got = {g["id"]: g for g in parse(self.ask(REVIEW.format(overview=self.src.overview(), memory=self.known, items=text), parent, "second reader"))}
+        except NoAnswer as e:
+            for _, r in items: r.update(status="ask", unfinished=True, problems=[f"The second reader did not answer: {e}"])
+            return
         except (ValueError, KeyError, TypeError): got = {}
         for i, r in items:
             g = got.get(i, {"fits": False, "why": "The second reader gave no answer."}); r["second_reader"] = {"fits": g.get("fits") is True, "why": str(g.get("why", ""))}
             if g.get("fits") is not True: r["status"] = "ask"
 
-    def run(self, report):
-        with self.trace.span("tally", "AGENT", **{"input.value": report}) as root:
-            self.say("Listing the claims"); claims, left = self.plan(report, root); self.say(f"{len(claims)} claims to check"); self.live[:] = [{**c, "status": "running"} for c in claims]
+    def run(self, report, resume=False):
+        """resume: go on with the run in this folder. Refused when the report, the sources, the settings or the program changed, or the checkpoint is damaged."""
+        try:
+            self.known = self.rules(); self.steps = Checkpoint(self.folder / "checkpoint.db", identity(report, self.src, self.model, self.checker, self.reviewer, self.max_steps, self.known), resume)
+            try: return self._run(report, resume)
+            finally: self.steps.close()
+        finally: self.trace.close()
+
+    def _run(self, report, resume):
+        place = self.folder / "result.json"; before = json.loads(place.read_text()) if resume and place.exists() else {"decisions": {}}
+        with self.trace.span("tally", "AGENT", **{"input.value": report, "tally.resumed": resume}) as root:
+            self.say("Going on where the run stopped" if resume else "Listing the claims"); claims, left = self.plan(report, root); self.say(f"{len(claims)} claims to check"); self.live[:] = [{**c, "status": "running"} for c in claims]
             with cf.ThreadPoolExecutor(self.workers) as ex:
                 def one(n): c = claims[n]; r = self.live[n] = self.investigate(c, report, root); self.say(f"{r['verdict']}: {c['quote']}"); return r
                 rows = list(ex.map(one, range(len(claims))))
             if self.reviewer:
-                self.say("Second reader"); self.review(rows, root); doubt = [n for n, r in enumerate(rows) if r.get("second_reader", {}).get("fits") is False]
+                self.say("Second reader"); self.review(dict(enumerate(rows, 1)), root, 1); doubt = [n for n, r in enumerate(rows) if r.get("second_reader", {}).get("fits") is False]
                 if doubt:
                     self.say(f"{len(doubt)} objections go back to the agent")
                     def again(n): old = rows[n]; self.live[n] = {**old, "status": "running"}; r = self.live[n] = self.investigate(old, report, root, before=old); r["objections"] = [old["second_reader"]["why"]]; return n, r
                     with cf.ThreadPoolExecutor(self.workers) as ex: fresh = dict(ex.map(again, doubt))
-                    self.review(list(fresh.values()), root)
+                    self.review({n + 1: r for n, r in fresh.items()}, root, 2)
                     for n, r in fresh.items(): rows[n] = self.live[n] = r
-            out = {"at": dt.datetime.now(dt.timezone.utc).isoformat(), "model": self.model.name, "sources": self.src.hashes, "claims": rows, "not_covered": left, "report": report, "decisions": {}}
-            put(root, output__value={"checked": sum(r["status"] == "checked" for r in rows), "ask": sum(r["status"] == "ask" for r in rows), "not_covered": len(left)})
-        self.trace.close(); (self.folder / "result.json").write_text(json.dumps(out, indent=1, default=str)); return out
+            same = lambda n: n < len(rows) and all(rows[n].get(k) == before["claims"][n].get(k) for k in ("quote", "stated", "status", "verdict", "correction"))
+            out = {"at": dt.datetime.now(dt.timezone.utc).isoformat(), "model": self.model.name, "sources": self.src.hashes, "claims": rows, "not_covered": left, "report": report, "decisions": {k: d for k, d in before["decisions"].items() if same(int(k))},
+                   "unfinished": [n for n, r in enumerate(rows) if r.get("unfinished")], "calls": {"new": self.steps.new, "from_checkpoint": self.steps.old}}
+            put(root, output__value={"checked": sum(r["status"] == "checked" for r in rows), "ask": sum(r["status"] == "ask" for r in rows), "not_covered": len(left), "unfinished": len(out["unfinished"])})
+        draft = place.with_suffix(".new"); draft.write_text(json.dumps(out, indent=1, default=str)); os.replace(draft, place); return out
 
 
 def edits(result):

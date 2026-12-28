@@ -22,7 +22,7 @@ section.b{border-top:1px solid var(--line);padding-top:12px;margin-top:14px}#und
 #steps div{display:flex;gap:10px;font:13px/1.7 ui-monospace,Menlo,monospace}#steps .n{flex:none}#steps .o{color:var(--soft);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;flex:1}#steps .ms{color:var(--soft);flex:none}
 @media(max-width:820px){#desk{grid-template-columns:minmax(0,1fr)}#side{position:static;max-height:none}.sheet{padding:16px}}
 </style>
-<header><h1>Tally</h1><span class="soft" id="lead">Checks every number in a report against your files.</span><span style="flex:1"></span><button id="again" hidden>Check another report</button></header>
+<header><h1>Tally</h1><span class="soft" id="lead">Checks every number in a report against your files.</span><span style="flex:1"></span><button class="main" id="resume" hidden>Continue this check</button><button id="again" hidden>Check another report</button></header>
 <main><p id="msg" role="status" aria-live="polite"></p>
 <section id="form" class="sheet"><label for="case">Example</label><select id="case"><option value="">My own report</option></select>
 <label for="report">Report</label><textarea id="report" placeholder="Paste the report"></textarea>
@@ -37,10 +37,11 @@ const pack=async f=>{const b=new Uint8Array(await f.arrayBuffer());let s='';for(
 api('/api/cases').then(d=>{cases=d.cases;$('model').textContent='Model: '+d.model;for(const c in cases)$('case').append(new Option(c,c));const w=location.hash.slice(1);if(w){id=w;open_();poll()}}).catch(e=>tell(e.message));
 $('case').onchange=()=>{const c=$('case').value;$('report').value=c?cases[c]:'';$('report').readOnly=!!c;$('own').hidden=!!c};
 $('again').onclick=()=>{location.hash='';location.reload()};
+$('resume').onclick=async()=>{$('resume').hidden=true;try{await api('/api/resume',{id});poll()}catch(e){tell(e.message)}};
 const open_=()=>{$('form').hidden=true;$('again').hidden=false};
 $('go').onclick=async()=>{$('go').disabled=true;try{const c=$('case').value;id=(await api('/api/run',c?{case:c}:{report:$('report').value,files:await Promise.all([...$('files').files].map(pack))})).id;location.hash=id;open_();poll()}catch(e){tell(e.message);$('go').disabled=false}};
-async function poll(){try{const d=data=await api('/api/run/'+id);if(d.state=='running'){const n=(d.live||[]).filter(c=>c.status!='running').length,t=(d.live||[]).length;tell(!t?'Reading the report and listing its claims':n<t?`${n} of ${t} claims checked`:'A second reader is reviewing the evidence');if(d.report){rows=d.live||[];paper(d.report);if(rows.length)side()}return setTimeout(poll,700)}
-if(d.state=='failed')return tell('The check failed. '+d.error);if(!d.result)return tell('This run did not finish.');rows=d.result.claims;const n=k=>rows.filter(c=>kind(c)==k).length;tell(`${n('contradicted')} wrong, ${n('ask')} for you to look at, ${n('supported')} right`);
+async function poll(){try{const d=data=await api('/api/run/'+id);$('resume').hidden=!d.resumable;if(d.state=='running'){const n=(d.live||[]).filter(c=>c.status!='running').length,t=(d.live||[]).length;tell(!t?'Reading the report and listing its claims':n<t?`${n} of ${t} claims checked`:'A second reader is reviewing the evidence');if(d.report){rows=d.live||[];paper(d.report);if(rows.length)side()}return setTimeout(poll,700)}
+if(d.state=='failed')return tell('The check failed. '+d.error);if(!d.result)return tell(d.resumable?'This check stopped before it was finished. The answers so far are saved.':'This run did not finish.');rows=d.result.claims;const n=k=>rows.filter(c=>kind(c)==k).length;tell(`${n('contradicted')} wrong, ${n('ask')} for you to look at, ${n('supported')} right`+((d.result.unfinished||[]).length?`. ${d.result.unfinished.length} not checked, because the model did not answer`:''));
 if(!chosen){pick=null}paper(d.result.report);side();under()}catch(e){tell(e.message)}}
 function paper(text){const o=$('paper'),q=data.result?.decisions||{};o.replaceChildren();text.split('\n').forEach(line=>{if(line.startsWith('#'))return o.append(el('p','h',line.replace(/^#+\s*/,'')));const p=el('p');
 const span=(c,i)=>{const at=line.toLowerCase().indexOf(c.quote.toLowerCase());if(at<0)return null;const whole=q[i]?.action=='approve'&&c.correction,shared=rows.some((d,j)=>j!=i&&line.toLowerCase().includes(d.quote.toLowerCase())&&(c.quote.includes(d.quote)||d.quote.includes(c.quote))),n=!whole&&shared&&c.stated?c.quote.indexOf(c.stated):-1;return n<0?{i,from:at,to:at+c.quote.length,whole}:{i,from:at+n,to:at+n+c.stated.length}};

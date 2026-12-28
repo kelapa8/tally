@@ -46,5 +46,31 @@ class Web(unittest.TestCase):
     def test_steps(self):
         key, _ = self.finished(); code, d = self.call("/api/trace/" + key); self.assertEqual(code, 200); names = [x["name"] for x in d["steps"]]
         self.assertEqual((names[0], names.count("repeat evidence")), ("tally", 1)); self.assertEqual(d["steps"][0]["depth"], 0); self.assertTrue(all(x["depth"] for x in d["steps"][1:])); self.assertEqual(self.call("/api/trace/zz")[0], 400)
+    def test_resume_after_the_server_stopped(self):
+        """A run that lost a claim, and a run whose server is gone, go on from the page. A finished or running one does not."""
+        from test_resume import Desk, REPORT as SALES, UNITS
+        files = [{"name": "sales.csv", "text": "region,units\n" + "".join(f"{k},{v}\n" for k, v in UNITS.items())}]; server.Model = lambda: Desk(down=lambda kind, who: who == "South")
+        def wait(key):
+            for _ in range(200):
+                s = self.call("/api/run/" + key)[1]
+                if s["state"] != "running": return s
+                time.sleep(.02)
+        key = self.call("/api/run", {"report": SALES, "files": files})[1]["id"]; s = wait(key); self.assertEqual((s["state"], s["resumable"], s["result"]["unfinished"]), ("done", True, [1]))
+        server.RUNS.clear(); (server.WORK / key / "result.json").unlink(); s = self.call("/api/run/" + key)[1]; self.assertEqual((s["state"], s["resumable"]), ("stopped", True))
+        server.Model = Desk; self.assertEqual(self.call("/api/resume", {"id": key})[0], 200); s = wait(key); self.assertEqual((s["state"], s["resumable"], s["result"]["unfinished"], len(s["result"]["claims"])), ("done", False, [], 5))
+        self.assertEqual(self.call("/api/resume", {"id": key})[0], 400); self.assertEqual(self.call("/api/resume", {"id": "../../etc"})[0], 400)
+    def test_resume_is_refused_when_a_source_changed(self):
+        from test_resume import Desk, REPORT as SALES, UNITS
+        files = [{"name": "sales.csv", "text": "region,units\n" + "".join(f"{k},{v}\n" for k, v in UNITS.items())}]; server.Model = lambda: Desk(down=lambda kind, who: who == "South")
+        key = self.call("/api/run", {"report": SALES, "files": files})[1]["id"]
+        for _ in range(200):
+            if self.call("/api/run/" + key)[1]["state"] != "running": break
+            time.sleep(.02)
+        old = (server.WORK / key / "result.json").read_bytes(); (server.WORK / key / "evidence/sales.csv").write_text("region,units\nNorth,1\n"); self.assertEqual(self.call("/api/resume", {"id": key})[0], 200)
+        for _ in range(200):
+            s = self.call("/api/run/" + key)[1]
+            if s["state"] != "running": break
+            time.sleep(.02)
+        self.assertEqual(s["state"], "failed"); self.assertIn("source", s["error"]); self.assertEqual((server.WORK / key / "result.json").read_bytes(), old)
     def test_page(self): code, b = self.call("/"); self.assertEqual(code, 200); self.assertNotIn(b"innerHTML", b)
 if __name__ == "__main__": unittest.main()
