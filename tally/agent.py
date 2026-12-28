@@ -1,5 +1,6 @@
 """The agent: plan the claims, investigate each one with tools, have the evidence repeated, ask a person about the rest."""
-import concurrent.futures as cf, datetime as dt, difflib, json, os, pathlib, re
+import datetime as dt, difflib, functools, json, os, pathlib, re, threading
+from . import conductor
 from .checker import check, squash, uncovered, with_unit
 from .checkpoint import Checkpoint, identity
 from .trace import Tracer, put
@@ -87,7 +88,8 @@ class NoAnswer(RuntimeError):
 
 
 class Tally:
-    def __init__(self, model, sources, folder, memory=None, checker=True, reviewer=True, say=lambda *a: None, workers=4, max_steps=8):
+    def __init__(self, model, sources, folder, memory=None, checker=True, reviewer=True, say=lambda *a: None, workers=4, max_steps=8, engine=None):
+        self.engine, self.started = conductor.choose(engine), []
         self.model, self.src, self.folder, self.say = model, sources, pathlib.Path(folder), say; self.checker, self.reviewer, self.workers, self.max_steps = checker, reviewer, workers, max_steps
         self.folder.mkdir(parents=True, exist_ok=True); self.trace = Tracer(self.folder); self.memory = pathlib.Path(memory) if memory else None; self.live = []; self.known = self.rules()
 
@@ -198,24 +200,73 @@ class Tally:
     def _run(self, report, resume):
         place = self.folder / "result.json"; before = json.loads(place.read_text()) if resume and place.exists() else {}
         if before.get("run") != self.steps.id: before = {"decisions": {}}
-        with self.trace.span("tally", "AGENT", **{"input.value": report, "tally.resumed": resume}) as root:
-            self.say("Going on where the run stopped" if resume else "Listing the claims"); claims, left = self.plan(report, root); self.say(f"{len(claims)} claims to check"); self.live[:] = [{**c, "status": "running"} for c in claims]
-            with cf.ThreadPoolExecutor(self.workers) as ex:
-                def one(n): c = claims[n]; r = self.live[n] = self.investigate(c, report, root); self.say(f"{r['verdict']}: {c['quote']}"); return r
-                rows = list(ex.map(one, range(len(claims))))
-            if self.reviewer:
-                self.say("Second reader"); self.review(dict(enumerate(rows, 1)), root, 1); doubt = [n for n, r in enumerate(rows) if r.get("second_reader", {}).get("fits") is False]
-                if doubt:
-                    self.say(f"{len(doubt)} objections go back to the agent")
-                    def again(n): old = rows[n]; self.live[n] = {**old, "status": "running"}; r = self.live[n] = self.investigate(old, report, root, before=old); r["objections"] = [old["second_reader"]["why"]]; return n, r
-                    with cf.ThreadPoolExecutor(self.workers) as ex: fresh = dict(ex.map(again, doubt))
-                    self.review({n + 1: r for n, r in fresh.items()}, root, 2)
-                    for n, r in fresh.items(): rows[n] = self.live[n] = r
-            same = lambda n: n < len(rows) and all(rows[n].get(k) == before["claims"][n].get(k) for k in ("quote", "stated", "status", "verdict", "correction"))
-            out = {"run": self.steps.id, "at": dt.datetime.now(dt.timezone.utc).isoformat(), "model": self.model.name, "sources": self.src.hashes, "claims": rows, "not_covered": left, "report": report, "decisions": {k: d for k, d in before["decisions"].items() if same(int(k))},
+        with self.trace.span("tally", "AGENT", **{"input.value": report, "tally.resumed": resume, "tally.engine": self.engine}) as root:
+            self.say("Going on where the run stopped" if resume else "Listing the claims"); job = Job(self, report, root)
+            if self.engine == "omega": out = conductor.omega(job, self.workers, self.steps.id, self.folder / "omega.json", resume, self.note)
+            else: out = conductor.builtin(job, self.workers)
+            rows, left = out; same = lambda n: n < len(rows) and all(rows[n].get(k) == before["claims"][n].get(k) for k in ("quote", "stated", "status", "verdict", "correction"))
+            out = {"run": self.steps.id, "at": dt.datetime.now(dt.timezone.utc).isoformat(), "engine": self.engine + (" " + conductor.version() if self.engine == "omega" else ""), "model": self.model.name, "sources": self.src.hashes, "claims": rows, "not_covered": left, "report": report, "decisions": {k: d for k, d in before["decisions"].items() if same(int(k))},
                    "unfinished": [n for n, r in enumerate(rows) if r.get("unfinished")], "calls": {"new": self.steps.new, "from_checkpoint": self.steps.old}}
             put(root, output__value={"checked": sum(r["status"] == "checked" for r in rows), "ask": sum(r["status"] == "ask" for r in rows), "not_covered": len(left), "unfinished": len(out["unfinished"])})
         draft = place.with_suffix(".new"); draft.write_text(json.dumps(out, indent=1, default=str)); os.replace(draft, place); return out
+
+    def note(self, step):
+        """Omega started this step. The first one of a continued run tells where it goes on."""
+        if not self.started and step != "plan": self.say(f"Omega goes on at: {step}")
+        self.started.append(step)
+
+
+def once(f):
+    """Each step runs once in a run, whoever asks for it first."""
+    @functools.wraps(f)
+    def g(self, *a):
+        with self.guard: lock = self.locks.setdefault((f.__name__, *a), threading.Lock())
+        with lock:
+            if (f.__name__, *a) not in self.done: self.done[f.__name__, *a] = f(self, *a)
+            return self.done[f.__name__, *a]
+    return g
+
+
+class Job:
+    """The steps of one check. A step first makes sure of the steps it builds on. When the conductor skips one that was finished before a stop,
+    it is built again from the saved answers, with its evidence repeated; no model is asked for an answer that was saved."""
+    def __init__(self, tally, report, root): self.t, self.report, self.root = tally, report, root; self.guard, self.locks, self.done, self.rows = threading.Lock(), {}, {}, {}
+
+    @once
+    def plan(self):
+        self.claims, self.left = self.t.plan(self.report, self.root); self.t.say(f"{len(self.claims)} claims to check"); self.t.live[:] = [{**c, "status": "running"} for c in self.claims]
+        return {"claims": [{"n": n} for n in range(len(self.claims))]}
+
+    @once
+    def claim(self, n):
+        self.plan(); r = self.rows[n] = self.t.live[n] = self.t.investigate(self.claims[n], self.report, self.root); self.t.say(f"{r['verdict']}: {self.claims[n]['quote']}"); return {"status": r["status"]}
+
+    @once
+    def second(self):
+        for c in self.plan()["claims"]: self.claim(c["n"])
+        if not self.t.reviewer: return {"objected": False, "doubt": []}
+        self.t.say("Second reader"); self.t.review({n + 1: self.rows[n] for n in range(len(self.claims))}, self.root, 1)
+        doubt = [{"n": n} for n in range(len(self.claims)) if self.rows[n].get("second_reader", {}).get("fits") is False]
+        if doubt: self.t.say(f"{len(doubt)} objections go back to the agent")
+        return {"objected": bool(doubt), "doubt": doubt}
+
+    @once
+    def again(self, n):
+        self.second(); old = self.rows[n]; self.t.live[n] = {**old, "status": "running"}
+        r = self.t.live[n] = self.t.investigate(old, self.report, self.root, before=old); r["objections"] = [old["second_reader"]["why"]]; self.rows[n] = r; return {"status": r["status"]}
+
+    @once
+    def third(self):
+        doubt = [c["n"] for c in self.second()["doubt"]]
+        for n in doubt: self.again(n)
+        self.t.review({n + 1: self.rows[n] for n in doubt}, self.root, 2); return {"reviewed": len(doubt)}
+
+    @once
+    def _all(self):
+        if self.second()["objected"]: self.third()
+        return [self.rows[n] for n in range(len(self.claims))], self.left
+
+    def finish(self): return self._all()
 
 
 def edits(result):

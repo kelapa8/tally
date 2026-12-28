@@ -15,7 +15,7 @@ def link(before, n, name, body):
     return sha([before, n, name, body])
 
 
-def program(): return sha([(pathlib.Path(__file__).parent / f).read_text() for f in ("agent.py", "checker.py", "sources.py", "checkpoint.py")])
+def program(): return sha([(pathlib.Path(__file__).parent / f).read_text() for f in ("agent.py", "checker.py", "sources.py", "checkpoint.py", "conductor.py", "../omega/run.mjs")])
 
 
 def identity(report, sources, model, checker, reviewer, max_steps, definitions):

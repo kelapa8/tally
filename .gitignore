@@ -4,3 +4,4 @@ runs/
 memory.json
 workspace/
 SUBMISSION-DRAFT.md
+node_modules/

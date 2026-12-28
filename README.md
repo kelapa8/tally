@@ -2,7 +2,7 @@
 
 Tally checks every number in a report against the files it was written from. Each claim gets its evidence, a verdict and, when it is wrong, a correction that you approve or reject.
 
-**Future AGI Hacks, problem 05: Research and knowledge work.** Annual reports, grant reports and board papers carry numbers that few people check again, because tracing each one back takes hours. The mistakes are ordinary: a duplicate row, a cancelled order, the calendar year in place of the fiscal year. Asking a chatbot is quick, but you get a verdict you cannot check.
+**Future AGI Hacks, problem 05: Research and knowledge work. Track 1: Best agent for a real job.** Annual reports, grant reports and board papers carry numbers that few people check again, because tracing each one back takes hours. The mistakes are ordinary: a duplicate row, a cancelled order, the calendar year in place of the fiscal year. Asking a chatbot is quick, but you get a verdict you cannot check.
 
 [Watch the demo, under three minutes](https://kelapa8.github.io/tally/)
 
@@ -30,13 +30,32 @@ A refused answer goes back to the model with the reason, at most three times. A 
 3. **Gets checked**: by the program and the second reader, as above.
 4. **Asks**: you approve or reject each correction. Nothing in the report changes without you.
 5. **Remembers**: a definition you confirm ("active members are those with status active") applies to later reports.
+6. **Survives a stop**: [Omega](https://github.com/future-agi/omega) runs the order of work, so a check that is killed halfway goes on where it was.
+
+## How Omega runs the work
+
+`omega/run.mjs` is an Omega workflow with these steps:
+
+```text
+plan -> claims (one child run per claim, side by side) -> second reader -> finish
+                                                              |              ^
+                                                              +-> objections -> second reader
+```
+
+Omega decides which step comes next, how many claims run at once, whether objections go back to the agent, and where a stopped run goes on. The steps run in Python (`tally/conductor.py` passes them over), so SQL, quotes and the checker are the same program as before. Two files belong to a run:
+
+- `omega.json` is Omega's checkpoint, written after every claim. It holds the order of work and no verdicts.
+- `checkpoint.db` holds the model's answers. When Omega skips a step that was finished before the stop, Tally builds its result again from these answers and repeats the evidence. Writing "everything done" into Omega's file does not make a claim checked.
+
+Omega runs as a process of its own, gets no keys and calls no model. If that process dies, the check stops and can be continued. If its file is lost or damaged, Omega starts at the top and the saved answers make that free. Without Omega the same steps run in the same order in Python; `result.json` says which of the two was used. `TALLY_ENGINE` (`omega`, `builtin`) chooses.
 
 ## Try it
 
-You need Python 3.12 or later and one model: the Claude Code command line (used when no key is set), `ANTHROPIC_API_KEY`, or `OPENAI_API_KEY` with an optional `OPENAI_BASE_URL` for any compatible server.
+You need Python 3.12 or later, Node 22.18 or later for Omega, and one model: the Claude Code command line (used when no key is set), `ANTHROPIC_API_KEY`, or `OPENAI_API_KEY` with an optional `OPENAI_BASE_URL` for any compatible server.
 
 ```sh
 python3 -m venv env && env/bin/pip install -r requirements.txt
+npm ci --prefix omega             # Omega, about 60 MB
 env/bin/python web/server.py      # open http://127.0.0.1:8321
 ```
 
@@ -137,7 +156,7 @@ Some right answers are refused, and a person decides instead: limits in words th
 
 ## History of this repository
 
-Tally was built from 27 December 2026 on. The first commit here is a clean export of a local repository, so the early steps are not visible as commits; later changes are.
+Tally was built from 27 December 2026 on; nothing in it is older. Omega runs the order of work since 29 December 2026. The results above were measured before that; the prompts, the checker and the evidence rules did not change. The first commit here is a clean export of a local repository, so the early steps are not visible as commits; later changes are.
 
 ## Data
 

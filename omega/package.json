@@ -1,0 +1,8 @@
+{
+  "name": "tally-omega",
+  "private": true,
+  "type": "module",
+  "description": "The order of work of Tally, run by Omega",
+  "engines": { "node": ">=22.18.0" },
+  "dependencies": { "@future-agi/omega-core": "1.15.3" }
+}
