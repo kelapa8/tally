@@ -229,7 +229,8 @@ def once(f):
 
 class Job:
     """The steps of one check. A step first makes sure of the steps it builds on. When the conductor skips one that was finished before a stop,
-    it is built again from the saved answers, with its evidence repeated; no model is asked for an answer that was saved."""
+    it is built again from the saved answers, with its evidence repeated; no model is asked for an answer that was saved.
+    What a step returns goes into Omega's file: claim numbers only, never a verdict."""
     def __init__(self, tally, report, root): self.t, self.report, self.root = tally, report, root; self.guard, self.locks, self.done, self.rows = threading.Lock(), {}, {}, {}
 
     @once
@@ -239,7 +240,7 @@ class Job:
 
     @once
     def claim(self, n):
-        self.plan(); r = self.rows[n] = self.t.live[n] = self.t.investigate(self.claims[n], self.report, self.root); self.t.say(f"{r['verdict']}: {self.claims[n]['quote']}"); return {"status": r["status"]}
+        self.plan(); r = self.rows[n] = self.t.live[n] = self.t.investigate(self.claims[n], self.report, self.root); self.t.say(f"{r['verdict']}: {self.claims[n]['quote']}"); return {}
 
     @once
     def second(self):
@@ -253,7 +254,7 @@ class Job:
     @once
     def again(self, n):
         self.second(); old = self.rows[n]; self.t.live[n] = {**old, "status": "running"}
-        r = self.t.live[n] = self.t.investigate(old, self.report, self.root, before=old); r["objections"] = [old["second_reader"]["why"]]; self.rows[n] = r; return {"status": r["status"]}
+        r = self.t.live[n] = self.t.investigate(old, self.report, self.root, before=old); r["objections"] = [old["second_reader"]["why"]]; self.rows[n] = r; return {}
 
     @once
     def third(self):

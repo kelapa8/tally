@@ -62,6 +62,20 @@ Tally(Slow(),Sources({str(self.d / 'e')!r}),{str(self.d / 'run')!r},workers={wor
         class Look(Desk):
             def __call__(self, p): seen.append([c["status"] for c in t.live]); return super().__call__(p)
         t = Tally(Look(), Sources(self.d / "e"), self.d / "run", workers=1); t.run(REPORT, resume=True); k = int(t.started[0].split()[1]); self.assertGreater(k, 0); self.assertEqual(seen[0], ["checked"] * k + ["running"] * (5 - k))
+    def test_omega_file_holds_no_verdict(self):
+        self.go(Desk(object_to="West")); text = self.place().read_text(); [self.assertNotIn(w, text) for w in ("checked", "supported", "contradicted", "unverifiable", '"ask"', "sold")]
+    def test_stop_between_objections_and_second_look(self):
+        """Omega's file says the objections were answered, but their answers were not used yet: the second look builds on the new answers."""
+        want = self.go(Desk(object_to="West"), folder="whole"); total = want["calls"]["new"]; self.stopped(total - 1, object_to="West"); self.assertEqual(json.loads(self.place().read_text())["checkpoint"]["nextNodeIds"], ["third"])
+        m = Desk(object_to="West"); started, got = self.order(m, resume=True); self.assertEqual((started, len(m.calls)), (["third", "finish"], 1)); self.assertEqual(plain(got), plain(want)); self.assertIn("TOTAL", m.calls[0][2].split("<items>")[1])
+    def test_third_waits_for_every_objection(self):
+        from tally.agent import Job
+        class Stub:
+            reviewer, live, seen = True, [], []; say = staticmethod(lambda *a: None)
+            def plan(self, *a): return [{"quote": "q"}], []
+            def investigate(self, c, *a, before=None): return {"quote": "q", "status": "checked", "verdict": "new" if before else "old"}
+            def review(self, rows, root, turn): self.seen.append((turn, [r["verdict"] for r in rows.values()])); [r.update(second_reader={"fits": turn == 2, "why": "w"}) for r in rows.values()]
+        t = Stub(); Job(t, "", None).third(); self.assertEqual(t.seen, [(1, ["old"]), (2, ["new"])])
     def test_the_order_of_another_run_is_not_used(self):
         self.stopped(8); d = json.loads(self.place().read_text()); d["run"] = "another"; self.place().write_text(json.dumps(d)); self.assertEqual(self.order(Desk(), resume=True)[0][0], "plan")
     def test_a_checkpoint_omega_cannot_use(self):
@@ -109,6 +123,11 @@ Tally(Slow(),Sources({str(self.d / 'e')!r}),{str(self.d / 'run')!r},workers={wor
 
 
 class Choice(unittest.TestCase):
+    def test_node_that_is_too_old(self):
+        for text, good in (("v22.18.0", True), ("v26.15.0", True), ("v22.17.9", False), ("v18.20.1", False), ("", False), ("what", False)): self.assertEqual(conductor.new_enough(text), good, text)
+    def test_a_line_that_is_not_for_us(self):
+        for text in ("Warning: something\n", "\n", "[1]\n", "7\n", '{"other": 1}\n'): self.assertIsNone(conductor.message(text), text)
+        self.assertEqual(conductor.message('{"id": 1, "step": "plan"}'), {"id": 1, "step": "plan"})
     def test_asked_for_but_not_installed(self):
         old = conductor.installed; self.addCleanup(setattr, conductor, "installed", old); conductor.installed = lambda: False
         with self.assertRaisesRegex(ValueError, "npm ci --prefix omega"): conductor.choose("omega")

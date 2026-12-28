@@ -1,11 +1,29 @@
 """Who decides what runs next: Omega, in a Node process of its own, or a few lines of Python when Omega is not installed.
-Omega's file holds only the order of work. Verdicts are never read from it, so it cannot make a claim checked."""
-import concurrent.futures as cf, json, os, pathlib, shutil, subprocess, threading
+Omega's file holds the order of work and which claims met an objection, by number. It holds no verdicts, and none are read from it."""
+import concurrent.futures as cf, functools, json, os, pathlib, re, subprocess, threading
 
 HERE = pathlib.Path(__file__).resolve().parents[1] / "omega"; CORE = HERE / "node_modules/@future-agi/omega-core/package.json"
 
 
-def installed(): return bool(shutil.which("node")) and CORE.exists()
+def new_enough(text):
+    """Omega needs Node 22.18."""
+    m = re.match(r"v(\d+)\.(\d+)\.", text); return bool(m) and (int(m[1]), int(m[2])) >= (22, 18)
+
+
+@functools.cache
+def node():
+    try: return subprocess.run(["node", "--version"], capture_output=True, text=True, timeout=20).stdout.strip()
+    except (OSError, subprocess.TimeoutExpired): return ""
+
+
+def installed(): return CORE.exists() and new_enough(node())
+
+
+def message(line):
+    """What Omega's process says to us, or None for anything else that ends up on its output."""
+    try: d = json.loads(line)
+    except ValueError: return None
+    return d if isinstance(d, dict) and ("status" in d or "step" in d) else None
 
 
 def version(): return json.loads(CORE.read_text())["version"]
@@ -14,7 +32,7 @@ def version(): return json.loads(CORE.read_text())["version"]
 def choose(engine=None):
     engine = engine or os.environ.get("TALLY_ENGINE") or ("omega" if installed() else "builtin")
     if engine not in ("omega", "builtin"): raise ValueError("the engine is omega or builtin")
-    if engine == "omega" and not installed(): raise ValueError("Omega is not installed. It needs Node 22.18 or newer; then run: npm ci --prefix omega")
+    if engine == "omega" and not installed(): raise ValueError(f"Omega cannot be used. It needs Node 22.18 or newer (found: {node() or 'none'}); then run: npm ci --prefix omega")
     return engine
 
 
@@ -51,7 +69,8 @@ def omega(job, workers, run, place, resume, note):
         with cf.ThreadPoolExecutor(workers) as ex:
             first = True
             for line in p.stdout:
-                d = json.loads(line)
+                d = message(line)
+                if d is None: continue
                 if "status" in d: end = d
                 elif d["step"] in ("plan", "claim", "second", "again", "third", "finish"):
                     note(d["step"] + (f" {d['n']}" if d.get("n") is not None else ""))

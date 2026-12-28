@@ -44,10 +44,10 @@ plan -> claims (one child run per claim, side by side) -> second reader -> finis
 
 Omega decides which step comes next, how many claims run at once, whether objections go back to the agent, and where a stopped run goes on. The steps run in Python (`tally/conductor.py` passes them over), so SQL, quotes and the checker are the same program as before. Two files belong to a run:
 
-- `omega.json` is Omega's checkpoint, written after every claim. It holds the order of work and no verdicts.
+- `omega.json` is Omega's checkpoint, written after every claim. It holds the order of work and the numbers of the claims that met an objection, and no verdicts.
 - `checkpoint.db` holds the model's answers. When Omega skips a step that was finished before the stop, Tally builds its result again from these answers and repeats the evidence. Writing "everything done" into Omega's file does not make a claim checked.
 
-Omega runs as a process of its own, gets no keys and calls no model. If that process dies, the check stops and can be continued. If its file is lost or damaged, Omega starts at the top and the saved answers make that free. Without Omega the same steps run in the same order in Python; `result.json` says which of the two was used. `TALLY_ENGINE` (`omega`, `builtin`) chooses.
+Omega runs as a process of its own, gets no keys and calls no model. If that process dies, the check stops and can be continued. If its file is lost or damaged, Omega starts at the top and the saved answers make that free. Without Omega, or with an older Node, the same steps run in the same order in Python; `result.json` says which of the two was used. `TALLY_ENGINE` (`omega`, `builtin`) chooses.
 
 ## Try it
 
