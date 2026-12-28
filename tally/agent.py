@@ -108,15 +108,15 @@ class Tally:
                 except Exception as e: raise NoAnswer(f"{type(e).__name__}: {e}"[:300]) from None
                 if not isinstance(reply, str) or not reply.strip(): raise NoAnswer("the reply was empty")
                 return reply
-            def usable(reply):
+            def usable(reply, enough):
                 try: got = parse(reply)
                 except ValueError: return False
-                return isinstance(got, list) and all(isinstance(x, dict) and needs in x for x in got)
+                return isinstance(got, list) and (not got or enough(isinstance(x, dict) and needs in x for x in got))
             def call(p):
                 reply = once(p)
-                if needs is None or usable(reply): return reply
+                if needs is None or usable(reply, all): return reply
                 reply = once(p + "\n\nYour last reply could not be used. Reply with the JSON list only, as described above.")
-                if not usable(reply): raise NoAnswer("the reply could not be used: no JSON list as asked for")
+                if not usable(reply, any): raise NoAnswer("the reply could not be used: no JSON list as asked for")
                 return reply
             reply, saved = self.steps.answer(step, prompt, call); put(s, output__value=reply, tally__from_checkpoint=saved); return reply
 
@@ -175,7 +175,7 @@ class Tally:
     def _review(self, items, parent):
         if not items: return
         text = "\n".join(json.dumps({"id": i, "claim": r["quote"], "number": r["stated"], "verdict": r["verdict"], "evidence": r["evidence"], "other_figures": r.get("other_figures") or [], "settled_by": r.get("settled_by")}, default=str) for i, r in items)
-        try: got = {g["id"]: g for g in parse(self.ask(REVIEW.format(overview=self.src.overview(), memory=self.known, items=text), parent, "second reader", "id"))}
+        try: got = {g["id"]: g for g in parse(self.ask(REVIEW.format(overview=self.src.overview(), memory=self.known, items=text), parent, "second reader", "id")) if isinstance(g, dict) and "id" in g}
         except NoAnswer as e:
             for _, r in items: r.update(status="ask", unfinished=True, problems=[f"The second reader did not answer: {e}"])
             return

@@ -161,6 +161,18 @@ Tally(Slow(),Sources({str(self.d / 'e')!r}),{str(self.d / 'run')!r},workers=4).r
                     with self.assertRaisesRegex(RuntimeError, "could not be used"): self.go(bad, folder=f + "b")
                 else: self.assertEqual(self.go(bad, folder=f + "b")["unfinished"], [0, 1, 2, 3, 4])
                 self.assertEqual([c["status"] for c in self.go(Desk(), folder=f + "b", resume=True)["claims"]], ["checked"] * 5)
+    def test_one_odd_item_does_not_cost_the_list(self):
+        """The same odd item twice: it is left out and the others count. For the second reader the claim without an opinion goes to a person."""
+        for kind in ("plan", "second"):
+            for odd in ("a word", {"note": "no quote, no id"}, None):
+                class Odd(Desk):
+                    def __call__(self, p):
+                        r = super().__call__(p)
+                        return json.dumps([odd, *json.loads(r)[1:]]) if self.calls[-1][0] == kind else r
+                f = f"{kind}{type(odd).__name__}"; r = self.go(Odd(), folder=f); self.assertEqual((len(r["claims"]), r["unfinished"]), ({"plan": 4, "second": 5}[kind], {"plan": [], "second": [0]}[kind]))  # the objection round has one claim only, so nothing usable is left there
+                if kind == "plan": self.assertEqual({c["status"] for c in r["claims"]}, {"checked"}); self.assertIn("10", [u["number"] for u in r["not_covered"]])
+                else: self.assertEqual([c["status"] for c in r["claims"]].count("checked"), 4)
+                m = Desk(); again = self.go(m, folder=f, resume=True); self.assertEqual({c["status"] for c in again["claims"]}, {"checked"}); self.assertEqual([k for k, *_ in m.calls], {"plan": [], "second": ["second"]}[kind])
     def test_approval_does_not_enter_another_run_in_the_same_folder(self):
         self.go(Desk()); p = self.d / "run/result.json"; r = json.loads(p.read_text()); r["decisions"] = {"2": {"action": "approve"}}; p.write_text(json.dumps(r)); old = p.read_text(); (self.d / "e/more.txt").write_text("A new source.\n")
         self.stopped(4); self.assertFalse(p.exists()); self.assertEqual((self.d / "run/result-before.json").read_text(), old)
